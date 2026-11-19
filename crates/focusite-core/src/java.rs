@@ -29,6 +29,10 @@ impl JavaInstallation {
 /// Helper to map Minecraft version string to required Java major version.
 pub fn get_recommended_java_version(minecraft_version: &str) -> u32 {
     let parts: Vec<&str> = minecraft_version.split('.').collect();
+    // Year-based versions (26.1, 26.4-snapshot-8, ...) replaced the "1.x" scheme and need Java 25.
+    if parts.first().and_then(|p| p.parse::<u32>().ok()).is_some_and(|major| major >= 26) {
+        return 25;
+    }
     if parts.len() >= 2 {
         if let Ok(minor) = parts[1].parse::<u32>() {
             if minor >= 21 {
@@ -354,18 +358,15 @@ struct MojangDownloadItem {
     url: String,
 }
 
-/// File item to download for JRE provisioning: (relative_path, url, sha1, is_executable)
-pub type JreDownloadItem = (String, String, Option<String>, bool);
+/// File item to download for JRE provisioning: (relative_path, url, sha1, size_bytes)
+pub type JreDownloadItem = (String, String, Option<String>, u64);
 
 /// Fetches the file download list for a specific Mojang JRE component.
 pub async fn fetch_mojang_runtime_download_list(
     component: &str,
     platform: &str,
 ) -> Result<Vec<JreDownloadItem>, CoreError> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(CoreError::Network)?;
+    let client = crate::http_client().map_err(CoreError::Network)?;
 
     let all_resp = client
         .get(MOJANG_JAVA_RUNTIME_ALL_URL)
@@ -403,8 +404,7 @@ pub async fn fetch_mojang_runtime_download_list(
         if entry.entry_type == "file" {
             if let Some(downloads) = entry.downloads {
                 if let Some(raw) = downloads.raw {
-                    let is_exe = entry.executable.unwrap_or(false);
-                    download_items.push((rel_path, raw.url, Some(raw.sha1), is_exe));
+                    download_items.push((rel_path, raw.url, Some(raw.sha1), raw.size));
                 }
             }
         }
@@ -470,6 +470,9 @@ mod tests {
         assert_eq!(get_recommended_java_version("1.18.2"), 17);
         assert_eq!(get_recommended_java_version("1.17.1"), 16);
         assert_eq!(get_recommended_java_version("1.16.5"), 8);
+        assert_eq!(get_recommended_java_version("26.1.2"), 25);
+        assert_eq!(get_recommended_java_version("26.2"), 25);
+        assert_eq!(get_recommended_java_version("26.4-snapshot-8"), 25);
     }
 
     #[test]

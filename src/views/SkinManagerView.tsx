@@ -30,8 +30,10 @@ import { SkinThumbnail } from "@/components/skin/SkinThumbnail";
 import { skinService, SkinItem } from "@/services/skinService";
 import { authService } from "@/services/authService";
 import { toUserMessage } from "@/lib/errorMessage";
+import { toAssetSrc } from "@/lib/assetUrl";
 import { toast } from "@/lib/toast";
 import { useI18n } from "@/i18n";
+import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 
 export interface DefaultSkinPreset {
   id: string;
@@ -401,6 +403,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
     activeAccount.skinModel || "auto-detect"
   );
   const [animation, setAnimation] = useState<AnimationMode>("idle");
+  const animPill = useSlidingIndicator(animation);
+  const tabLine = useSlidingIndicator(activeTab);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
 
   // 使用者正版帳號持有的真實披風
@@ -414,6 +418,13 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
 
   // 本機皮膚庫狀態 (%APPDATA%/focusite_launcher/skins/)
   const [localSkins, setLocalSkins] = useState<SkinItem[]>([]);
+  // Each listed skin holds a blob URL: release them all when the page closes.
+  const localSkinsRef = useRef(localSkins);
+  localSkinsRef.current = localSkins;
+  useEffect(
+    () => () => localSkinsRef.current.forEach((s) => s.blobUrl && URL.revokeObjectURL(s.blobUrl)),
+    [],
+  );
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
@@ -517,9 +528,13 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   const handleSave = async () => {
     try {
       setIsSaving(true);
+      // A blob: URL of a local skin dies with this page; store the skin file's own URL instead.
+      const savedSkinUrl = previewSkinUrl?.startsWith("blob:")
+        ? toAssetSrc(localSkins.find((s) => s.blobUrl === previewSkinUrl)?.path) ?? previewSkinUrl
+        : previewSkinUrl;
       await authService.updateAccountSkin(
         activeAccount.id,
-        previewSkinUrl,
+        savedSkinUrl,
         previewCapeUrl
       );
 
@@ -527,13 +542,13 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
       setInitialSkinUrl(previewSkinUrl);
       setInitialCapeUrl(previewCapeUrl);
 
-      activeAccount.skinUrl = previewSkinUrl;
+      activeAccount.skinUrl = savedSkinUrl;
       activeAccount.capeUrl = previewCapeUrl;
 
       if (onAccountUpdated) {
         onAccountUpdated({
           ...activeAccount,
-          skinUrl: previewSkinUrl,
+          skinUrl: savedSkinUrl,
           capeUrl: previewCapeUrl,
           capes: accountCapes,
         });
@@ -592,7 +607,11 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
     e.stopPropagation();
     try {
       await skinService.deleteLocalSkin(filename);
-      setLocalSkins((prev) => prev.filter((s) => s.filename !== filename));
+      setLocalSkins((prev) => {
+        const gone = prev.find((s) => s.filename === filename);
+        if (gone?.blobUrl && gone.blobUrl !== previewSkinUrl) URL.revokeObjectURL(gone.blobUrl);
+        return prev.filter((s) => s.filename !== filename);
+      });
     } catch (err) {
       console.error("Failed to delete skin:", err);
       toast(t.errors.deleteSkinFailed(toUserMessage(err)), "error");
@@ -609,7 +628,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
   // 水平分頁轉場 Variants 與輕量彈簧設定 (GEMINI.md Invariant)
   const tabVariants = {
     enter: (dir: number) => ({
-      x: dir * 32,
+      x: dir * 16,
       opacity: 0,
     }),
     center: {
@@ -617,7 +636,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
       opacity: 1,
     },
     exit: (dir: number) => ({
-      x: -dir * 32,
+      x: -dir * 16,
       opacity: 0,
     }),
   };
@@ -733,12 +752,14 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                 <label className="text-[11px] font-bold text-slate-300">
                   {t.skin.animationMode}
                 </label>
-                <div className="flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
+                <div className="relative flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
+                  <SlidingIndicator box={animPill.box} className="top-1 bottom-1 rounded-lg bg-brand shadow-sm shadow-brand/30" />
                   {animButtons.map((btn) => {
                     const isActive = animation === btn.id;
                     return (
                       <button
                         key={btn.id}
+                        ref={animPill.register(btn.id)}
                         type="button"
                         onClick={() => setAnimation(btn.id)}
                         className={`relative flex-1 py-1 text-xs font-semibold transition-colors duration-150 ${
@@ -749,17 +770,6 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                           {btn.icon}
                           {btn.label}
                         </span>
-                        {isActive && (
-                          <motion.div
-                            layoutId="skin-anim-indicator"
-                            className="absolute inset-0 rounded-lg bg-brand shadow-sm shadow-brand/30"
-                            transition={{
-                              type: "spring",
-                              stiffness: 450,
-                              damping: 35,
-                            }}
-                          />
-                        )}
                       </button>
                     );
                   })}
@@ -803,8 +813,10 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
           <div className="flex flex-1 flex-col min-w-0 h-full overflow-hidden">
             {/* 右側頂部固定 Tab 列 (精確對齊實例詳情頁之底部綠色滑動光線指示器) */}
             <div className="flex items-center justify-between border-b border-white/10 shrink-0">
-              <div className="flex items-center gap-1">
+              <div className="relative flex items-center gap-1">
+                <SlidingIndicator box={tabLine.box} className="bottom-0 h-0.5 bg-brand-light shadow-[0_0_8px_color-mix(in_srgb,var(--fc-highlight)_80%,transparent)]" />
                 <button
+                  ref={tabLine.register("wardrobe")}
                   type="button"
                   onClick={() => handleTabChange("wardrobe")}
                   className={`relative flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
@@ -815,20 +827,10 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                 >
                   <Shirt className="h-4 w-4" />
                   <span>{t.skin.tabSkins(localSkins.length + OFFICIAL_9_SKINS.length)}</span>
-                  {activeTab === "wardrobe" && (
-                    <motion.div
-                      layoutId="skin-tab-indicator"
-                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-light shadow-[0_0_8px_color-mix(in_srgb,var(--fc-highlight)_80%,transparent)]"
-                      transition={{
-                        type: "spring",
-                        stiffness: 500,
-                        damping: 35,
-                      }}
-                    />
-                  )}
                 </button>
 
                 <button
+                  ref={tabLine.register("capes")}
                   type="button"
                   onClick={() => handleTabChange("capes")}
                   className={`relative flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold transition-colors ${
@@ -839,17 +841,6 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                 >
                   <Sparkles className="h-4 w-4" />
                   <span>{t.skin.tabCapes(accountCapes.length)}</span>
-                  {activeTab === "capes" && (
-                    <motion.div
-                      layoutId="skin-tab-indicator"
-                      className="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-light shadow-[0_0_8px_color-mix(in_srgb,var(--fc-highlight)_80%,transparent)]"
-                      transition={{
-                        type: "spring",
-                        stiffness: 500,
-                        damping: 35,
-                      }}
-                    />
-                  )}
                 </button>
               </div>
 
@@ -898,7 +889,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                         {/* 上傳卡片 */}
                         <div
                           onClick={() => fileInputRef.current?.click()}
@@ -1016,7 +1007,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                         {OFFICIAL_9_SKINS.map((defSkin) => {
                           const isSelected = previewSkinUrl === defSkin.texturePath;
                           return (
@@ -1097,7 +1088,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                       </div>
 
                       {isRefreshingCapes ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                           <CapeCardSkeleton />
                           <CapeCardSkeleton />
                           <CapeCardSkeleton />
@@ -1106,7 +1097,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                           <CapeCardSkeleton />
                         </div>
                       ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                           {/* 不裝備披風選項 */}
                           <div
                             onClick={() => setPreviewCapeUrl("")}
@@ -1157,8 +1148,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                             );
 
                             return (
-                              <Tooltip key={cape.id}>
-                                <TooltipTrigger asChild>
+                              <Tooltip key={cape.id} className="flex w-full min-w-0">
+                                <TooltipTrigger asChild className="flex w-full min-w-0">
                                   <div
                                     onClick={() => setPreviewCapeUrl(cape.url)}
                                     className={`group relative flex flex-col justify-between p-3.5 rounded-xl border transition-all cursor-pointer min-h-[120px] w-full ${

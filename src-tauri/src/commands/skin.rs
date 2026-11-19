@@ -23,8 +23,13 @@ pub fn get_skins_dir() -> PathBuf {
     dir
 }
 
+/// Reads every saved skin file, so it runs off the main thread.
 #[tauri::command]
-pub fn skin_list_local() -> Result<Vec<SkinItemDto>, String> {
+pub async fn skin_list_local() -> Result<Vec<SkinItemDto>, String> {
+    super::blocking(list_local_skins).await
+}
+
+fn list_local_skins() -> Result<Vec<SkinItemDto>, String> {
     let skins_dir = get_skins_dir();
     let mut items = Vec::new();
 
@@ -113,8 +118,9 @@ async fn fresh_token(account_id: &str) -> Result<String, String> {
     if !acc.has_valid_token {
         return Err("此帳號登入已過期，請重新登入".to_string());
     }
-    focusite_auth::keyring_store::CredentialStore::get_token(account_id)
-        .map_err(|e| format!("讀取認證 Token 失敗: {}", e))?
+    focusite_auth::keyring_store::CredentialStore::get_credentials(account_id)
+        .map_err(|e| format!("讀取登入資料失敗: {}", e))?
+        .map(|(mc_token, _)| mc_token)
         .ok_or_else(|| "找不到此帳號的有效登入憑證，請重新登入".to_string())
 }
 
@@ -130,7 +136,7 @@ pub async fn skin_upload_to_mojang(
 
     let token = fresh_token(&account_id).await?;
 
-    let client = reqwest::Client::new();
+    let client = super::http().clone();
     let profile = focusite_auth::xbox::upload_minecraft_skin(&client, &token, &skin_bytes, &variant)
         .await
         .map_err(|e| format!("上傳外觀至 Mojang 失敗: {}", e))?;
@@ -149,7 +155,7 @@ pub async fn skin_set_active_cape(
 ) -> Result<super::auth::UserAccountDto, String> {
     let token = fresh_token(&account_id).await?;
 
-    let client = reqwest::Client::new();
+    let client = super::http().clone();
     focusite_auth::xbox::set_active_cape(&client, &token, &cape_id)
         .await
         .map_err(|e| format!("切換披風失敗: {}", e))?;
@@ -163,7 +169,7 @@ pub async fn skin_hide_active_cape(
 ) -> Result<super::auth::UserAccountDto, String> {
     let token = fresh_token(&account_id).await?;
 
-    let client = reqwest::Client::new();
+    let client = super::http().clone();
     focusite_auth::xbox::hide_active_cape(&client, &token)
         .await
         .map_err(|e| format!("卸下披風失敗: {}", e))?;
@@ -184,12 +190,12 @@ mod tests {
         assert!(item.filename.ends_with(".png"));
         assert_eq!(item.bytes, dummy_bytes);
 
-        let list = skin_list_local().expect("List should succeed");
+        let list = list_local_skins().expect("List should succeed");
         assert!(list.iter().any(|s| s.filename == item.filename));
 
         skin_delete_local(item.filename.clone()).expect("Delete should succeed");
 
-        let after_list = skin_list_local().expect("List after delete should succeed");
+        let after_list = list_local_skins().expect("List after delete should succeed");
         assert!(!after_list.iter().any(|s| s.filename == item.filename));
     }
 }

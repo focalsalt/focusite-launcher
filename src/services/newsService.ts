@@ -1,5 +1,7 @@
 //! Live Mojang Official Launcher News and Java Patch Notes service fetching from Mojang content servers.
 
+import { isTauri } from "@/lib/tauri";
+
 export interface LauncherNewsItem {
   id: string;
   title: string;
@@ -117,9 +119,6 @@ function stripHtmlToSnippet(html?: string, maxLength = 120): string {
   return `${text.slice(0, maxLength)}...`;
 }
 
-const isTauri = (): boolean =>
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
 export const newsService = {
   /** Returns the full HTML body of a patch note (inline for the legacy feed, fetched for v2). */
   async getPatchNoteBody(item: LauncherPatchNoteItem): Promise<string> {
@@ -165,7 +164,7 @@ export const newsService = {
 
         return {
           id: entry.id || `${entry.date}-${entry.title}`,
-          title: entry.title || "Minecraft 最新快訊",
+          title: entry.title || "Minecraft 新聞",
           category: entry.category || "Minecraft",
           date: entry.date || new Date().toISOString().split("T")[0],
           text: entry.text || "",
