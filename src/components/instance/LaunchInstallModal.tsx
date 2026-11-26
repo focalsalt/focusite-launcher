@@ -97,7 +97,7 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
                     ? "bg-brand/20 border-brand-light text-white"
                     : isFinished
                       ? "bg-white/[0.04] border-white/10 text-emerald-400"
-                      : "bg-white/[0.01] border-white/5 text-slate-500"
+                      : "bg-white/[0.01] border-white/5 text-slate-400"
                 }`}
               >
                 {isFinished ? (
@@ -105,7 +105,7 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
                 ) : (
                   <Icon className={`h-4 w-4 ${isCurrent ? "text-brand-light animate-bounce" : ""}`} />
                 )}
-                <span className="text-[10px] font-medium leading-none">{t.install[s.labelKey]}</span>
+                <span className="text-3xs font-medium leading-none">{t.install[s.labelKey]}</span>
               </div>
             );
           })}
@@ -114,7 +114,7 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
         {/* 進度資訊 */}
         <div className="space-y-2 pt-2">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-300 font-medium truncate max-w-[280px]">
+            <span role="status" className="text-slate-300 font-medium truncate max-w-[280px]">
               {progress.message}
             </span>
             <span className="font-mono text-brand-light font-bold">
@@ -130,7 +130,7 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
             />
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1">
+          <div className="flex items-center justify-between text-2xs text-slate-400 font-mono pt-1">
             <span>
               {progress.total > 0
                 ? `${progress.current} / ${progress.total}`

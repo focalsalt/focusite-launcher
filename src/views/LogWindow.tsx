@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Terminal,
   Square,
@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { listenSafe } from "@/lib/listenSafe";
+import { revealCurrentWindow } from "@/lib/tauriWindow";
 import {
   instanceService,
   InstanceLogEvent,
@@ -36,8 +37,60 @@ import { toast } from "@/lib/toast";
 import { Toaster } from "@/components/ui/Toaster";
 import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 
+/** Keeps the newest lines in memory; older ones are dropped. */
+const MAX_LOG_LINES = 10_000;
+/** Incoming lines are collected for this long, so a noisy game does not re-render once per line. */
+const LOG_FLUSH_MS = 80;
+
+// Keys follow the event object, so rows stay mounted while old lines are trimmed off the front.
+const rowKeys = new WeakMap<InstanceLogEvent, number>();
+let nextRowKey = 0;
+function rowKey(log: InstanceLogEvent) {
+  let key = rowKeys.get(log);
+  if (key === undefined) {
+    key = nextRowKey++;
+    rowKeys.set(log, key);
+  }
+  return key;
+}
+
+/**
+ * One terminal line. Memoised so its time is formatted once; `content-visibility` lets the webview skip
+ * layout and paint for off-screen rows while keeping the text selectable.
+ * shortcut: all rows stay in the DOM, add a virtualizer if 10k lines still stutter.
+ */
+const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogEvent; withMeta: boolean }) {
+  const { language } = useI18n();
+  let streamColor = "text-slate-300";
+  let tagColor = "text-slate-400 border-slate-700 bg-slate-800/40";
+
+  if (log.stream === "system") {
+    streamColor = "text-success-400 font-semibold";
+    tagColor = "text-success-400 border-success-500/30 bg-success-500/10";
+  } else if (log.stream === "stderr") {
+    streamColor = "text-danger-400";
+    tagColor = "text-danger-400 border-danger-500/30 bg-danger-500/10";
+  }
+
+  return (
+    <div className="flex items-start gap-2 hover:bg-white/[0.03] px-1 py-0.5 rounded transition-colors group [content-visibility:auto] [contain-intrinsic-size:auto_18px]">
+      {withMeta && (
+        <>
+          <span className="text-slate-400 select-none shrink-0 w-16">
+            {new Date(log.timestamp).toLocaleTimeString(language)}
+          </span>
+          <span className={`text-[9px] px-1 rounded border uppercase select-none shrink-0 ${tagColor}`}>
+            {log.stream}
+          </span>
+        </>
+      )}
+      <span className={`break-all whitespace-pre-wrap ${streamColor}`}>{log.line}</span>
+    </div>
+  );
+});
+
 export const LogWindow: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [logs, setLogs] = useState<InstanceLogEvent[]>([]);
   const [status, setStatus] = useState<string>("ready");
   const [activePid, setActivePid] = useState<number | null>(null);
@@ -70,6 +123,21 @@ export const LogWindow: React.FC = () => {
   const autoDiagnosedRef = useRef<boolean>(false);
 
   const logsEndRef = useRef<HTMLDivElement>(null);
+  // Lines received since the last flush.
+  const pendingRef = useRef<InstanceLogEvent[]>([]);
+  const flushTimerRef = useRef<number | undefined>(undefined);
+
+  const flushLogs = useCallback(() => {
+    window.clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = undefined;
+    const batch = pendingRef.current;
+    if (batch.length === 0) return;
+    pendingRef.current = [];
+    setLogs((prev) => {
+      const next = prev.concat(batch);
+      return next.length > MAX_LOG_LINES ? next.slice(next.length - MAX_LOG_LINES) : next;
+    });
+  }, []);
 
   // Past logs and crash reports can be browsed while the game is not running.
   const isLive = status === "running" || status === "launching";
@@ -145,11 +213,18 @@ export const LogWindow: React.FC = () => {
     }
   };
 
+  // The window is created hidden; reveal it once the first frame has painted to avoid a flash.
+  useEffect(() => {
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => void revealCurrentWindow()));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
   useEffect(() => {
     // Load initial in-memory buffered logs for this specific instance
     if (activeInstanceId) {
       instanceService.getInstanceLogBuffer(activeInstanceId).then((buffered) => {
         if (buffered && buffered.length > 0) {
+          flushLogs();
           // Keep live events newer than the snapshot instead of overwriting them.
           const lastTs = buffered[buffered.length - 1].timestamp;
           setLogs((prev) => [...buffered, ...prev.filter((l) => l.timestamp > lastTs)]);
@@ -168,14 +243,10 @@ export const LogWindow: React.FC = () => {
       if (activeInstanceId && event.payload.instance_id && event.payload.instance_id !== activeInstanceId) {
         return;
       }
-      setLogs((prev) => {
-        // Keep max 10,000 lines in memory
-        const next = [...prev, event.payload];
-        if (next.length > 10000) {
-          return next.slice(next.length - 10000);
-        }
-        return next;
-      });
+      pendingRef.current.push(event.payload);
+      if (flushTimerRef.current === undefined) {
+        flushTimerRef.current = window.setTimeout(flushLogs, LOG_FLUSH_MS);
+      }
       if (!activeInstanceId && event.payload.instance_id) {
         setActiveInstanceId(event.payload.instance_id);
       }
@@ -202,6 +273,7 @@ export const LogWindow: React.FC = () => {
           autoDiagnosedRef.current = true;
           // Defer diagnosis slightly to ensure final stderr lines are buffered
           setTimeout(() => {
+            flushLogs();
             setLogs((currentLogs) => {
               runDiagnosis(currentLogs);
               return currentLogs;
@@ -214,13 +286,15 @@ export const LogWindow: React.FC = () => {
     return () => {
       unlistenLog();
       unlistenStatus();
+      flushLogs();
     };
   }, [activeInstanceId]);
 
   // Auto-scroll when new logs arrive
   useEffect(() => {
     if (autoScroll && logsEndRef.current) {
-      logsEndRef.current.scrollIntoView({ behavior: "smooth" });
+      // Instant: a smooth scroll falls short while off-screen row heights are still estimates.
+      logsEndRef.current.scrollIntoView({ block: "end" });
     }
   }, [logs, autoScroll]);
 
@@ -228,7 +302,7 @@ export const LogWindow: React.FC = () => {
     const text = viewingHistory
       ? shownLogs.map((l) => l.line).join("\n")
       : logs
-          .map((l) => `[${new Date(l.timestamp).toLocaleTimeString()}] [${l.stream.toUpperCase()}] ${l.line}`)
+          .map((l) => `[${new Date(l.timestamp).toLocaleTimeString(language)}] [${l.stream.toUpperCase()}] ${l.line}`)
           .join("\n");
     await navigator.clipboard.writeText(text);
     setCopied(true);
@@ -237,6 +311,7 @@ export const LogWindow: React.FC = () => {
   };
 
   const handleClearLogs = () => {
+    pendingRef.current = [];
     setLogs([]);
   };
 
@@ -250,15 +325,14 @@ export const LogWindow: React.FC = () => {
     }
   };
 
-  const filteredLogs = shownLogs.filter((log) => {
-    if (streamFilter !== "all" && log.stream !== streamFilter) {
-      return false;
-    }
-    if (filterText && !log.line.toLowerCase().includes(filterText.toLowerCase())) {
-      return false;
-    }
-    return true;
-  });
+  const filteredLogs = useMemo(() => {
+    const needle = filterText.toLowerCase();
+    return shownLogs.filter(
+      (log) =>
+        (streamFilter === "all" || log.stream === streamFilter) &&
+        (!needle || log.line.toLowerCase().includes(needle))
+    );
+  }, [shownLogs, streamFilter, filterText]);
 
   return (
     <div className="flex flex-col h-screen w-screen bg-canvas text-slate-200 select-text overflow-hidden font-mono text-xs">
@@ -283,7 +357,7 @@ export const LogWindow: React.FC = () => {
                     key={`${f.kind}:${f.name}`}
                     value={`${f.kind}:${f.name}`}
                     extraRight={
-                      <span className={`text-[10px] ${f.kind === "crash" ? "text-rose-400" : "text-slate-400"}`}>
+                      <span className={`text-3xs ${f.kind === "crash" ? "text-danger-400" : "text-slate-400"}`}>
                         {f.kind === "crash" ? t.logWin.groupCrash : t.logWin.groupLogs}
                       </span>
                     }
@@ -305,8 +379,8 @@ export const LogWindow: React.FC = () => {
             </Badge>
           )}
           {status === "launching" && (
-            <Badge className="bg-amber-500/20 border-amber-500/40 text-amber-400 gap-1.5 py-0.5 px-2">
-              <span className="h-2 w-2 rounded-full bg-amber-400 animate-ping" />
+            <Badge className="bg-warning-500/20 border-warning-500/40 text-warning-400 gap-1.5 py-0.5 px-2">
+              <span className="h-2 w-2 rounded-full bg-warning-400 animate-ping" />
               {t.logWin.starting}
             </Badge>
           )}
@@ -317,7 +391,7 @@ export const LogWindow: React.FC = () => {
             </Badge>
           )}
           {status === "crashed" && (
-            <Badge className="bg-rose-500/20 border-rose-500/40 text-rose-400 gap-1.5 py-0.5 px-2">
+            <Badge className="bg-danger-500/20 border-danger-500/40 text-danger-400 gap-1.5 py-0.5 px-2">
               <AlertTriangle className="h-3 w-3" />
               {t.logWin.abnormalExit(exitCode ?? "N/A")}
             </Badge>
@@ -328,7 +402,7 @@ export const LogWindow: React.FC = () => {
               size="sm"
               variant="destructive"
               onClick={handleKill}
-              className="h-7 text-xs gap-1.5 bg-rose-600 hover:bg-rose-700 text-white font-medium px-2.5"
+              className="h-7 text-xs gap-1.5 bg-danger-600 hover:bg-danger-700 text-white font-medium px-2.5"
             >
               <Square className="h-3 w-3 fill-current" />
               {t.logWin.forceStop}
@@ -362,7 +436,7 @@ export const LogWindow: React.FC = () => {
             variant="outline"
             onClick={() => runDiagnosis()}
             disabled={isDiagnosing || shownLogs.length === 0}
-            className="h-8 text-xs gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 hover:text-emerald-300"
+            className="h-8 text-xs gap-1.5 border-success-500/30 bg-success-500/10 text-success-400 hover:bg-success-500/20 hover:text-success-300"
           >
             <Sparkles className={`h-3.5 w-3.5 ${isDiagnosing ? "animate-spin" : ""}`} />
             {isDiagnosing ? t.logWin.diagnosing : t.logWin.diagnose}
@@ -395,7 +469,7 @@ export const LogWindow: React.FC = () => {
             variant="outline"
             disabled={viewingHistory}
             onClick={handleClearLogs}
-            className="h-8 text-xs gap-1.5 border-white/10 text-slate-400 hover:text-rose-400"
+            className="h-8 text-xs gap-1.5 border-white/10 text-slate-400 hover:text-danger-400"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t.logWin.clear}
@@ -414,7 +488,7 @@ export const LogWindow: React.FC = () => {
               placeholder={t.logWin.searchPlaceholder}
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
-              className="h-8 pl-8 text-xs bg-white/5 border-white/10 text-slate-200 focus-visible:border-brand-light"
+              className="h-8 pl-8 text-xs bg-white/5 border-white/10 text-slate-200"
             />
           </div>
         </div>
@@ -423,9 +497,9 @@ export const LogWindow: React.FC = () => {
 
       {/* Crash Alert Banner */}
       {status === "crashed" && !diagnosticResult?.hasCrash && (
-        <div className="flex items-center justify-between px-4 py-2.5 bg-rose-950/60 border-b border-rose-500/30 text-rose-200 shrink-0">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-danger-950/60 border-b border-danger-500/30 text-danger-200 shrink-0">
           <div className="flex items-center gap-2 text-xs">
-            <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+            <XCircle className="h-4 w-4 text-danger-400 shrink-0" />
             <span>
               {t.logWin.crashNotice(exitCode)}
               {t.logWin.diagnoseHint}
@@ -436,23 +510,24 @@ export const LogWindow: React.FC = () => {
 
       {/* Structured Diagnostic Result Card */}
       {diagnosticResult && diagnosticResult.hasCrash && !dismissDiagnosis && (
-        <div className="mx-4 my-2.5 p-3.5 bg-slate-900/90 border border-emerald-500/30 rounded-xl shadow-xl backdrop-blur-md shrink-0">
+        <div className="mx-4 my-2.5 p-3.5 bg-slate-900/90 border border-success-500/30 rounded-xl shadow-xl backdrop-blur-md shrink-0">
           <div className="flex items-center justify-between pb-2 border-b border-white/10">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-brand-light" />
               <span className="font-semibold text-slate-100 text-xs">
                 {t.logWin.diagnoseResult}
               </span>
-              <Badge className="bg-emerald-500/10 border-emerald-500/30 text-emerald-400 text-[10px] py-0 px-1.5 font-mono">
+              <Badge className="bg-success-500/10 border-success-500/30 text-success-400 text-3xs py-0 px-1.5 font-mono">
                 {((diagnosticResult.executionTimeMicros ?? 0) / 1000).toFixed(2)} ms
               </Badge>
-              <Badge className="bg-amber-500/10 border-amber-500/30 text-amber-300 text-[10px] py-0 px-1.5 font-mono">
+              <Badge className="bg-warning-500/10 border-warning-500/30 text-warning-300 text-3xs py-0 px-1.5 font-mono">
                 {diagnosticResult.rootCauseType}
               </Badge>
             </div>
             <button
               type="button"
               onClick={() => setDismissDiagnosis(true)}
+              aria-label={t.common.close}
               className="text-slate-400 hover:text-white transition-colors p-1"
             >
               <X className="h-3.5 w-3.5" />
@@ -465,20 +540,20 @@ export const LogWindow: React.FC = () => {
             </div>
 
             {diagnosticResult.details.length > 0 && (
-              <div className="bg-black/30 rounded-lg p-2 space-y-1 border border-white/5 font-mono text-[11px] text-slate-300">
+              <div className="bg-black/30 rounded-lg p-2 space-y-1 border border-white/5 font-mono text-2xs text-slate-300">
                 {diagnosticResult.details.map((detail, idx) => (
                   <div key={idx} className="flex items-start gap-1.5">
-                    <span className="text-emerald-500 select-none">•</span>
+                    <span className="text-success-500 select-none">•</span>
                     <span>{detail}</span>
                   </div>
                 ))}
               </div>
             )}
 
-            <div className="flex items-start gap-2 text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2 text-[11px]">
-              <Lightbulb className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2 text-warning-300/90 bg-warning-500/10 border border-warning-500/20 rounded-lg p-2 text-2xs">
+              <Lightbulb className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
-                <span className="font-semibold text-amber-400">{t.logWin.suggestions}</span>
+                <span className="font-semibold text-warning-400">{t.logWin.suggestions}</span>
                 {diagnosticResult.suggestion}
               </div>
             </div>
@@ -487,9 +562,9 @@ export const LogWindow: React.FC = () => {
       )}
 
       {/* Main Terminal Viewport (Shadcn ScrollArea, 0px 排版位移) */}
-      <ScrollArea className="flex-1 min-h-0 w-full" viewportClassName="p-4 space-y-1 font-mono text-[11px] leading-relaxed">
+      <ScrollArea className="flex-1 min-h-0 w-full" viewportClassName="p-4 space-y-1 font-mono text-2xs leading-relaxed">
         {filteredLogs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full min-h-[300px] text-slate-500 space-y-2">
+          <div className="flex flex-col items-center justify-center h-full min-h-[300px] text-slate-400 space-y-2">
             <Terminal className="h-8 w-8 stroke-1" />
             <p>
               {historyLoading
@@ -504,42 +579,7 @@ export const LogWindow: React.FC = () => {
             </p>
           </div>
         ) : (
-          filteredLogs.map((log, index) => {
-            const timeStr = new Date(log.timestamp).toLocaleTimeString();
-            let streamColor = "text-slate-300";
-            let tagColor = "text-slate-500 border-slate-700 bg-slate-800/40";
-
-            if (log.stream === "system") {
-              streamColor = "text-emerald-400 font-semibold";
-              tagColor = "text-emerald-400 border-emerald-500/30 bg-emerald-500/10";
-            } else if (log.stream === "stderr") {
-              streamColor = "text-rose-400";
-              tagColor = "text-rose-400 border-rose-500/30 bg-rose-500/10";
-            }
-
-            return (
-              <div
-                key={`${log.timestamp}-${index}`}
-                className="flex items-start gap-2 hover:bg-white/[0.03] px-1 py-0.5 rounded transition-colors group"
-              >
-                {!viewingHistory && (
-                  <>
-                    <span className="text-slate-600 select-none shrink-0 w-16">
-                      {timeStr}
-                    </span>
-                    <span
-                      className={`text-[9px] px-1 rounded border uppercase select-none shrink-0 ${tagColor}`}
-                    >
-                      {log.stream}
-                    </span>
-                  </>
-                )}
-                <span className={`break-all whitespace-pre-wrap ${streamColor}`}>
-                  {log.line}
-                </span>
-              </div>
-            );
-          })
+          filteredLogs.map((log) => <LogRow key={rowKey(log)} log={log} withMeta={!viewingHistory} />)
         )}
         <div ref={logsEndRef} />
       </ScrollArea>

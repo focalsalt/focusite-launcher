@@ -16,7 +16,7 @@ import {
 } from "@/services/modpackService";
 import { TransferProgress, type TransferStage } from "./TransferProgress";
 import { formatBytes } from "@/lib/formatBytes";
-import { toUserMessage } from "@/lib/errorMessage";
+import { isCancelled, toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useI18n } from "@/i18n";
 
@@ -153,7 +153,7 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
               {e.name}
               {e.isDir ? "/" : ""}
             </span>
-            <span className="shrink-0 font-mono text-[11px] text-slate-400">{formatBytes(e.sizeBytes)}</span>
+            <span className="shrink-0 font-mono text-2xs text-slate-400">{formatBytes(e.sizeBytes)}</span>
           </label>
         </div>
         {expanded.has(e.path) &&
@@ -200,9 +200,8 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
       toast(t.exportInst.done(written), "success", 8000);
       onClose();
     } catch (err) {
-      const message = toUserMessage(err);
-      if (message.includes("已取消")) toast(t.exportInst.cancelled, "info");
-      else toast(message, "error");
+      if (isCancelled(err)) toast(t.exportInst.cancelled, "info");
+      else toast(toUserMessage(err), "error");
     } finally {
       unlisten();
       exportingRef.current = false;
@@ -248,7 +247,7 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-slate-300">{t.exportInst.content}</span>
-            <div className="flex items-center gap-3 text-[11px] text-slate-400">
+            <div className="flex items-center gap-3 text-2xs text-slate-400">
               <button type="button" className="hover:text-white" onClick={() => setSelected(new Set(rootEntries.map((e) => e.path)))}>
                 {t.exportInst.selectAll}
               </button>
@@ -268,10 +267,10 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
               </ScrollArea>
             )}
           </div>
-          <p className="text-[11px] text-slate-500">{t.exportInst.always}</p>
-          <p className="text-[11px] text-slate-400">{t.exportInst.selected(selected.size, formatBytes(selectedSize))}</p>
+          <p className="text-2xs text-slate-400">{t.exportInst.always}</p>
+          <p className="text-2xs text-slate-400">{t.exportInst.selected(selected.size, formatBytes(selectedSize))}</p>
           {selectedSize > IMPORT_CONFIRM_BYTES && (
-            <p className="flex items-start gap-1.5 text-[11px] text-amber-300">
+            <p className="flex items-start gap-1.5 text-2xs text-amber-300">
               <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
               {selectedSize > IMPORT_HARD_BYTES ? t.exportInst.tooLargeHard : t.exportInst.tooLarge}
             </p>
@@ -279,9 +278,9 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-300">{t.exportInst.dest}</label>
+          <label htmlFor="export-destination" className="text-xs font-semibold text-slate-300">{t.exportInst.dest}</label>
           <div className="flex items-center gap-2">
-            <Input readOnly value={destPath} placeholder={t.exportInst.destPlaceholder} className="h-9 flex-1 bg-black/30 font-mono" />
+            <Input id="export-destination" readOnly value={destPath} placeholder={t.exportInst.destPlaceholder} className="h-9 flex-1 bg-black/30 font-mono" />
             <Button type="button" variant="outline" size="sm" onClick={pickDest} className="h-9 shrink-0">
               {t.exportInst.pickDest}
             </Button>

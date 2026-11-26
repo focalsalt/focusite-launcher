@@ -78,7 +78,7 @@ export const WindowBar: React.FC<WindowBarProps> = ({
           {title || "Focusite Launcher"}
         </span>
         {shownBadge && (
-          <span className="rounded bg-brand/20 px-1.5 py-0.2 text-[10px] text-brand-light border border-brand-light/30 font-mono font-medium shrink-0">
+          <span className="rounded bg-brand/20 px-1.5 py-0.2 text-3xs text-brand-light border border-brand-light/30 font-mono font-medium shrink-0">
             {shownBadge}
           </span>
         )}
@@ -100,6 +100,7 @@ export const WindowBar: React.FC<WindowBarProps> = ({
         <Tip label={t.windowBar.minimize}>
           <button
             type="button"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               minimizeWindow();
@@ -114,6 +115,7 @@ export const WindowBar: React.FC<WindowBarProps> = ({
         <Tip label={maximized ? t.windowBar.restore : t.windowBar.maximize}>
           <button
             type="button"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               handleToggleMaximize();
@@ -132,6 +134,7 @@ export const WindowBar: React.FC<WindowBarProps> = ({
         <Tip label={t.windowBar.close}>
           <button
             type="button"
+            tabIndex={-1}
             onClick={(e) => {
               e.stopPropagation();
               if (onClose) {

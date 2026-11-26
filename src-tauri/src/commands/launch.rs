@@ -1,8 +1,9 @@
 //! Minecraft process launching, JRE resolution, and stdout/stderr event streaming.
 
+use super::ui_language::tr;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
@@ -180,11 +181,14 @@ pub fn ensure_or_create_log_window(
         &win_label,
         tauri::WebviewUrl::App(url_str.into()),
     )
-    .title(format!("Focusite 即時控制台 — {}", instance_name))
+    .title(tr!("Focusite 即時控制台 — {}", "Focusite Live Console — {}", instance_name))
     .inner_size(1072.0, 603.0)
     .min_inner_size(1072.0, 603.0)
     .decorations(false)
     .resizable(true)
+    // Created hidden: index.html ships the main window's boot screen, so LogWindow reveals the window
+    // itself once its first frame has painted.
+    .visible(false)
     // Dark backdrop so the window is not white before the page has painted.
     .background_color(tauri::window::Color(10, 15, 29, 255));
 
@@ -194,11 +198,8 @@ pub fn ensure_or_create_log_window(
 
     let win = builder
     .build()
-    .map_err(super::ctx("無法開啟控制台視窗"))?;
+    .map_err(super::ctx("E_CONSOLE_WINDOW_FAILED"))?;
 
-    let _ = win.show();
-    let _ = win.unminimize();
-    let _ = win.set_focus();
     Ok(win)
 }
 
@@ -236,12 +237,12 @@ pub async fn kill_instance(instance_id: String) -> Result<(), String> {
     if let Some(pid) = pid_opt {
         terminate_process_tree(pid)
             .await
-            .map_err(|e| format!("無法終止遊戲進程（PID {}）：{}", pid, e))?;
+            .map_err(|e| format!("E_KILL_FAILED: {}: {}", pid, e))?;
         let mut map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
         map.remove(&instance_id);
         Ok(())
     } else {
-        Err(format!("實例 '{}' 目前未在運行", instance_id))
+        Err("E_NOT_RUNNING".into())
     }
 }
 
@@ -259,31 +260,232 @@ pub async fn launch_instance(
     // 1. Single instance mutex check:同一實例不可重複啟動
     {
         let map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if let Some(existing) = map.get(&instance_id) {
-            let _ = existing;
-            return Err(format!("實例 '{}' 已在運行中，無法重複啟動", instance_id));
+        if map.contains_key(&instance_id) {
+            return Err("E_ALREADY_RUNNING".into());
         }
     }
     let _launch_guard = {
         let mut s = LAUNCHING.lock().map_err(|e| e.to_string())?;
         if !s.insert(instance_id.clone()) {
-            return Err(format!("實例 '{}' 正在啟動中，請稍候", instance_id));
+            return Err("E_ALREADY_LAUNCHING".into());
         }
         LaunchGuard(instance_id.clone())
     };
 
+    // The refusals above leave the other launch untouched; every failure from here on ends this one.
+    let result = start_instance(
+        app_handle.clone(),
+        instance_id.clone(),
+        account_id,
+        account_name,
+        quick_play_type,
+        quick_play_target,
+    )
+    .await;
+    if result.is_err() {
+        emit_status(&app_handle, &instance_id, "stopped", None, None);
+    }
+    result
+}
+
+fn emit_status(app_handle: &AppHandle, instance_id: &str, status: &str, exit_code: Option<i32>, pid: Option<u32>) {
+    let _ = app_handle.emit(
+        "instance-status",
+        InstanceStatusPayload {
+            instance_id: instance_id.to_string(),
+            status: status.into(),
+            exit_code,
+            pid,
+        },
+    );
+}
+
+/// Copies one output pipe of the game into the console buffer and to the log windows, line by line.
+fn forward_output(
+    app_handle: AppHandle,
+    instance_id: String,
+    stream: &'static str,
+    pipe: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+) {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(pipe).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            let payload = InstanceLogPayload {
+                instance_id: instance_id.clone(),
+                stream: stream.into(),
+                line,
+                timestamp: chrono::Utc::now().timestamp_millis(),
+            };
+            append_instance_log(payload.clone());
+            let _ = app_handle.emit("instance-log", payload);
+        }
+    });
+}
+
+/// Jar files directly in `dir` whose lowercase name contains `needle`.
+fn find_jars(dir: &Path, needle: &str) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            path.is_file() && name.contains(needle) && name.ends_with(".jar")
+        })
+        .collect()
+}
+
+fn jvm_args(config: &InstanceDiskConfig) -> Vec<String> {
+    if config.jvm_args.is_empty() {
+        super::instance::default_jvm_args()
+    } else {
+        config.jvm_args.clone()
+    }
+}
+
+/// Forge older than 1.6 starts through its own jar and the LWJGL jars in `bin`.
+fn is_legacy_forge(config: &InstanceDiskConfig) -> bool {
+    let caps = VersionCapabilities::from_mc_version(&config.version);
+    config.loader.eq_ignore_ascii_case("forge") && caps.mods_tab_mode == ModsTabMode::LegacyDualNav
+}
+
+fn legacy_forge_arguments(
+    config: &InstanceDiskConfig,
+    context: &LaunchContext,
+    client_jar: &Path,
+    game_dir: &Path,
+    versions_dir: &Path,
+) -> Vec<String> {
+    let _ = std::fs::create_dir_all(game_dir.join("coremods"));
+    let _ = std::fs::create_dir_all(game_dir.join("mods"));
+
+    let forge_jar = find_jars(versions_dir, "forge")
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| client_jar.to_path_buf());
+    let bin_dir = game_dir.join("bin");
+    let lwjgl_jars = find_jars(&bin_dir, "lwjgl");
+
+    let mut legacy_context = context.clone();
+    if bin_dir.join("natives").is_dir() {
+        legacy_context.natives_directory = bin_dir.join("natives").to_string_lossy().to_string();
+    }
+
+    build_legacy_pre16_forge_arguments(
+        &forge_jar,
+        client_jar,
+        &lwjgl_jars,
+        &legacy_context,
+        config.min_memory_mb,
+        config.max_memory_mb,
+        &jvm_args(config),
+        None,
+    )
+}
+
+/// Used when no version file exists for the instance.
+fn default_manifest(version: &str) -> VersionManifest {
+    VersionManifest {
+        id: version.to_string(),
+        version_type: "release".into(),
+        main_class: "net.minecraft.client.main.Main".into(),
+        java_version: None,
+        arguments: None,
+        legacy_arguments: Some(
+            "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type} --versionType ${version_type}".into(),
+        ),
+        libraries: Vec::new(),
+        downloads: None,
+        asset_index: None,
+        assets: None,
+        inherits_from: None,
+    }
+}
+
+/// A version file that exists but cannot be read is an error: launching with an empty library list would
+/// only end in a ClassNotFoundException the user cannot act on.
+fn read_manifest(path: &Path) -> Result<VersionManifest, String> {
+    let broken = |e: String| format!("E_VERSION_FILE_BROKEN: {}: {}", path.display(), e);
+    let content = std::fs::read_to_string(path).map_err(|e| broken(e.to_string()))?;
+    serde_json::from_str(&content).map_err(|e| broken(e.to_string()))
+}
+
+/// Arguments built from the version manifest of the instance (or of its loader profile).
+fn manifest_arguments(
+    config: &InstanceDiskConfig,
+    context: &LaunchContext,
+    client_jar: &Path,
+    app_data: &Path,
+    libraries_dir: &Path,
+    versions_dir: &Path,
+) -> Result<Vec<String>, String> {
+    let version_file = |id: &str| app_data.join("versions").join(id).join(format!("{}.json", id));
+    let manifest_path = super::provisioning::loader_profile_id(config)
+        .map(|id| version_file(&id))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| versions_dir.join(format!("{}.json", config.version)));
+
+    let mut manifest = if manifest_path.is_file() {
+        read_manifest(&manifest_path)?
+    } else {
+        default_manifest(&config.version)
+    };
+
+    // Resolve inheritsFrom (e.g. Forge / Fabric inheriting from Vanilla Minecraft manifest)
+    if let Some(parent_id) = manifest.inherits_from.clone() {
+        let parent_path = version_file(&parent_id);
+        if parent_path.is_file() {
+            manifest = manifest.merge_parent(&read_manifest(&parent_path)?);
+        }
+    }
+
+    let os_name = focusite_core::manifest::get_current_os();
+    let os_arch = focusite_core::manifest::get_current_arch();
+    let allowed_libs: Vec<PathBuf> = manifest
+        .libraries
+        .iter()
+        .filter(|lib| lib.is_allowed(os_name, os_arch))
+        .map(|lib| libraries_dir.join(lib.get_relative_path()))
+        .filter(|path| path.is_file())
+        .collect();
+
+    let mut context = context.clone();
+    if let Some(ref asset_index) = manifest.asset_index {
+        context.assets_index_name = asset_index.id.clone();
+    }
+    if !allowed_libs.is_empty() {
+        context.classpath = build_classpath(&allowed_libs, client_jar);
+    }
+
+    Ok(build_launch_arguments(
+        &manifest,
+        &context,
+        config.min_memory_mb,
+        config.max_memory_mb,
+        &jvm_args(config),
+        os_name,
+        os_arch,
+    ))
+}
+
+/// Provisions, spawns and watches the game for an instance that holds the launch guard.
+async fn start_instance(
+    app_handle: AppHandle,
+    instance_id: String,
+    account_id: Option<String>,
+    account_name: Option<String>,
+    quick_play_type: Option<String>,
+    quick_play_target: Option<String>,
+) -> Result<u32, String> {
     // 2. Read instance configuration
     let base_dir = get_instances_dir().join(&instance_id);
     let mut instance_config: InstanceDiskConfig = super::instance::read_instance_config(&base_dir)?;
 
-    // Update last_played_at timestamp
-    let played_at = chrono::Utc::now().timestamp_millis();
-    instance_config.last_played_at = Some(played_at);
-    let _ = super::instance::update_instance_config(&base_dir, |c| c.last_played_at = Some(played_at));
-
     // A custom loader jar replaces the client jar. Everything else (libraries, assets, Java) comes from
     // the Minecraft version the jar declares, so launch as a vanilla instance of that version.
-    // The change is made after the config was saved, so it never reaches disk.
+    // The change stays in memory and never reaches disk.
     let mut custom_client_jar: Option<PathBuf> = None;
     if instance_config.loader.eq_ignore_ascii_case("custom") {
         let (jar, mc_version) = super::instance::resolve_custom_jar(&base_dir, &instance_config)?;
@@ -300,7 +502,7 @@ pub async fn launch_instance(
             let _ = std::fs::rename(&legacy_dir, &game_dir);
         } else {
             std::fs::create_dir_all(&game_dir)
-                .map_err(|e| format!("無法建立 minecraft 資料夾：{}", e))?;
+                .map_err(|e| format!("E_FOLDER_CREATE_FAILED: {}", e))?;
         }
     }
 
@@ -330,16 +532,7 @@ pub async fn launch_instance(
                     speed_bytes_per_sec: 0,
                 },
             );
-            let _ = app_handle.emit(
-                "instance-status",
-                InstanceStatusPayload {
-                    instance_id: instance_id.clone(),
-                    status: "stopped".into(),
-                    exit_code: None,
-                    pid: None,
-                },
-            );
-            return Err(format!("準備遊戲檔案失敗：{}", e));
+            return Err(format!("E_PREPARE_FAILED: {}", e));
         }
     };
 
@@ -348,23 +541,16 @@ pub async fn launch_instance(
         let _ = ensure_or_create_log_window(&app_handle, &instance_id, &instance_config.name);
     }
 
-    let _ = app_handle.emit(
-        "instance-status",
-        InstanceStatusPayload {
-            instance_id: instance_id.clone(),
-            status: "launching".into(),
-            exit_code: None,
-            pid: None,
-        },
-    );
+    emit_status(&app_handle, &instance_id, "launching", None, None);
 
     let _ = app_handle.emit(
         "instance-log",
         InstanceLogPayload {
             instance_id: instance_id.clone(),
             stream: "system".into(),
-            line: format!(
+            line: tr!(
                 "[Focusite] 正在為實例 '{}' (Minecraft {}) 啟動 Java 進程...",
+                "[Focusite] Starting Java for instance '{}' (Minecraft {})...",
                 instance_config.name, instance_config.version
             ),
             timestamp: chrono::Utc::now().timestamp_millis(),
@@ -376,7 +562,7 @@ pub async fn launch_instance(
         InstanceLogPayload {
             instance_id: instance_id.clone(),
             stream: "system".into(),
-            line: format!("[Focusite] 使用 Java：{}", java_path.display()),
+            line: tr!("[Focusite] 使用 Java：{}", "[Focusite] Using Java: {}", java_path.display()),
             timestamp: chrono::Utc::now().timestamp_millis(),
         },
     );
@@ -413,7 +599,7 @@ pub async fn launch_instance(
     let (auth_player, auth_uuid_val, auth_token, auth_user_type) = if let Some(ref acc_id) = account_id {
         super::auth::ensure_valid_minecraft_token(Some(acc_id))
             .await
-            .map_err(|e| format!("微軟正版帳號驗證失敗: {}", e))?
+            .map_err(|e| format!("E_AUTH_FAILED: {}", e))?
     } else {
         match super::auth::ensure_valid_minecraft_token(None).await {
             Ok(creds) => creds,
@@ -421,7 +607,7 @@ pub async fn launch_instance(
                 if let Some(ref name) = account_name {
                     (name.clone(), offline_uuid(name), "0".into(), "legacy".into())
                 } else {
-                    return Err("尚未登入微軟帳號，也未指定離線玩家名稱".to_string());
+                    return Err("E_NOT_SIGNED_IN".to_string());
                 }
             }
         }
@@ -457,150 +643,10 @@ pub async fn launch_instance(
         },
     };
 
-    let min_memory = instance_config.min_memory_mb;
-    let max_memory = instance_config.max_memory_mb;
-    let jvm_args_list: Vec<String> = if instance_config.jvm_args.is_empty() {
-        super::instance::default_jvm_args()
+    let args = if is_legacy_forge(&instance_config) {
+        legacy_forge_arguments(&instance_config, &context, &client_jar, &game_dir, &versions_dir)
     } else {
-        instance_config.jvm_args.clone()
-    };
-
-    let caps = VersionCapabilities::from_mc_version(&instance_config.version);
-    let is_legacy_forge = instance_config.loader.eq_ignore_ascii_case("forge")
-        && caps.mods_tab_mode == ModsTabMode::LegacyDualNav;
-
-    let os_name = focusite_core::manifest::get_current_os();
-    let os_arch = focusite_core::manifest::get_current_arch();
-
-    let args = if is_legacy_forge {
-        let coremods_dir = game_dir.join("coremods");
-        let mods_dir = game_dir.join("mods");
-        let _ = std::fs::create_dir_all(&coremods_dir);
-        let _ = std::fs::create_dir_all(&mods_dir);
-
-        let mut forge_jar = client_jar.clone();
-        if let Ok(entries) = std::fs::read_dir(&versions_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let fname = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                    if fname.contains("forge") && fname.ends_with(".jar") {
-                        forge_jar = path;
-                        break;
-                    }
-                }
-            }
-        }
-
-        let mut lwjgl_jars = Vec::new();
-        let bin_dir = game_dir.join("bin");
-        if let Ok(entries) = std::fs::read_dir(&bin_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let fname = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-                    if fname.contains("lwjgl") && fname.ends_with(".jar") {
-                        lwjgl_jars.push(path);
-                    }
-                }
-            }
-        }
-
-        let mut legacy_context = context.clone();
-        if bin_dir.join("natives").is_dir() {
-            legacy_context.natives_directory = bin_dir.join("natives").to_string_lossy().to_string();
-        }
-
-        build_legacy_pre16_forge_arguments(
-            &forge_jar,
-            &client_jar,
-            &lwjgl_jars,
-            &legacy_context,
-            min_memory,
-            max_memory,
-            &jvm_args_list,
-            None,
-        )
-    } else {
-        let manifest_path = super::provisioning::loader_profile_id(&instance_config)
-            .map(|pid| {
-                app_data
-                    .join("versions")
-                    .join(&pid)
-                    .join(format!("{}.json", pid))
-            })
-            .filter(|p| p.is_file())
-            .unwrap_or_else(|| versions_dir.join(format!("{}.json", instance_config.version)));
-        let default_manifest = || VersionManifest {
-            id: instance_config.version.clone(),
-            version_type: "release".into(),
-            main_class: "net.minecraft.client.main.Main".into(),
-            java_version: None,
-            arguments: None,
-            legacy_arguments: Some(
-                "--username ${auth_player_name} --version ${version_name} --gameDir ${game_directory} --assetsDir ${assets_root} --assetIndex ${assets_index_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --userType ${user_type} --versionType ${version_type}".into(),
-            ),
-            libraries: Vec::new(),
-            downloads: None,
-            asset_index: None,
-            assets: None,
-            inherits_from: None,
-        };
-
-        // A version file that exists but cannot be read is an error: launching with an empty library
-        // list would only end in a ClassNotFoundException the user cannot act on.
-        let read_manifest = |path: &std::path::Path| -> Result<VersionManifest, String> {
-            let content = std::fs::read_to_string(path)
-                .map_err(|e| format!("無法讀取版本檔 {}：{}", path.display(), e))?;
-            serde_json::from_str(&content).map_err(|e| {
-                format!("版本檔 {} 已損毀（{}），請刪除後重新安裝此版本", path.display(), e)
-            })
-        };
-        let mut manifest = if manifest_path.is_file() {
-            read_manifest(&manifest_path)?
-        } else {
-            default_manifest()
-        };
-
-        // Resolve inheritsFrom (e.g. Forge / Fabric inheriting from Vanilla Minecraft manifest)
-        if let Some(ref parent_id) = manifest.inherits_from.clone() {
-            let parent_path = app_data
-                .join("versions")
-                .join(parent_id)
-                .join(format!("{}.json", parent_id));
-            if parent_path.is_file() {
-                manifest = manifest.merge_parent(&read_manifest(&parent_path)?);
-            }
-        }
-
-        let mut allowed_libs = Vec::new();
-        for lib in &manifest.libraries {
-            if lib.is_allowed(os_name, os_arch) {
-                let rel = lib.get_relative_path();
-                let full = libraries_dir.join(rel);
-                if full.is_file() {
-                    allowed_libs.push(full);
-                }
-            }
-        }
-
-    let mut mod_context = context.clone();
-    if let Some(ref asset_idx) = manifest.asset_index {
-        mod_context.assets_index_name = asset_idx.id.clone();
-    }
-    if !allowed_libs.is_empty() {
-        mod_context.classpath = build_classpath(&allowed_libs, &client_jar);
-    }
-
-        build_launch_arguments(
-            &manifest,
-            &mod_context,
-            min_memory,
-            max_memory,
-            &jvm_args_list,
-            os_name,
-            os_arch,
-        )
+        manifest_arguments(&instance_config, &context, &client_jar, &app_data, &libraries_dir, &versions_dir)?
     };
 
     // 6. Spawn child process
@@ -610,9 +656,13 @@ pub async fn launch_instance(
         &args,
         instance_config.environment_vars.as_ref(),
     )
-    .map_err(|e| format!("子進程生成失敗: {}", e))?;
+    .map_err(|e| format!("E_SPAWN_FAILED: {}", e))?;
 
-    let pid = child.id().ok_or_else(|| "無法取得子進程 PID".to_string())?;
+    let pid = child.id().ok_or_else(|| "E_SPAWN_NO_PID".to_string())?;
+
+    // Only a game that actually started counts as played.
+    let played_at = chrono::Utc::now().timestamp_millis();
+    let _ = super::instance::update_instance_config(&base_dir, |c| c.last_played_at = Some(played_at));
 
     // Record running process
     {
@@ -628,20 +678,12 @@ pub async fn launch_instance(
         );
     }
 
-    let _ = app_handle.emit(
-        "instance-status",
-        InstanceStatusPayload {
-            instance_id: instance_id.clone(),
-            status: "running".into(),
-            exit_code: None,
-            pid: Some(pid),
-        },
-    );
+    emit_status(&app_handle, &instance_id, "running", None, Some(pid));
 
     let sys_log = InstanceLogPayload {
         instance_id: instance_id.clone(),
         stream: "system".into(),
-        line: format!("[Focusite] 遊戲進程已成功啟動，PID: {}", pid),
+        line: tr!("[Focusite] 遊戲進程已成功啟動，PID: {}", "[Focusite] The game started, PID: {}", pid),
         timestamp: chrono::Utc::now().timestamp_millis(),
     };
     append_instance_log(sys_log.clone());
@@ -652,43 +694,11 @@ pub async fn launch_instance(
     }
 
     // 7. Background log stream listener and process wait
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let inst_id_out = instance_id.clone();
-    let inst_id_err = instance_id.clone();
-    let app_handle_out = app_handle.clone();
-    let app_handle_err = app_handle.clone();
-
-    if let Some(out) = stdout {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(out).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let payload = InstanceLogPayload {
-                    instance_id: inst_id_out.clone(),
-                    stream: "stdout".into(),
-                    line,
-                    timestamp: chrono::Utc::now().timestamp_millis(),
-                };
-                append_instance_log(payload.clone());
-                let _ = app_handle_out.emit("instance-log", payload);
-            }
-        });
+    if let Some(out) = child.stdout.take() {
+        forward_output(app_handle.clone(), instance_id.clone(), "stdout", out);
     }
-
-    if let Some(err) = stderr {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(err).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let payload = InstanceLogPayload {
-                    instance_id: inst_id_err.clone(),
-                    stream: "stderr".into(),
-                    line,
-                    timestamp: chrono::Utc::now().timestamp_millis(),
-                };
-                append_instance_log(payload.clone());
-                let _ = app_handle_err.emit("instance-log", payload);
-            }
-        });
+    if let Some(err) = child.stderr.take() {
+        forward_output(app_handle.clone(), instance_id.clone(), "stderr", err);
     }
 
     let app_handle_wait = app_handle.clone();
@@ -729,23 +739,15 @@ pub async fn launch_instance(
             instance_id: inst_id_wait.clone(),
             stream: "system".into(),
             line: match exit_code {
-                Some(code) => format!("[Focusite] 遊戲進程已終止，結束狀態碼：{}", code),
-                None => "[Focusite] 遊戲進程已終止（無結束狀態碼）".to_string(),
+                Some(code) => tr!("[Focusite] 遊戲進程已終止，結束狀態碼：{}", "[Focusite] The game exited with code {}", code),
+                None => tr!("[Focusite] 遊戲進程已終止（無結束狀態碼）", "[Focusite] The game exited without an exit code"),
             },
             timestamp: chrono::Utc::now().timestamp_millis(),
         };
         append_instance_log(term_log.clone());
         let _ = app_handle_wait.emit("instance-log", term_log);
 
-        let _ = app_handle_wait.emit(
-            "instance-status",
-            InstanceStatusPayload {
-                instance_id: inst_id_wait,
-                status: if is_crash { "crashed".into() } else { "stopped".into() },
-                exit_code,
-                pid: None,
-            },
-        );
+        emit_status(&app_handle_wait, &inst_id_wait, if is_crash { "crashed" } else { "stopped" }, exit_code, None);
     });
 
     Ok(pid)
@@ -754,6 +756,18 @@ pub async fn launch_instance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn find_jars_matches_name_and_extension() {
+        let dir = std::env::temp_dir().join(format!("focusite-find-jars-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("lwjgl-folder.jar")).unwrap();
+        for name in ["LWJGL-util.jar", "lwjgl.txt", "other.jar"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        assert_eq!(find_jars(&dir, "lwjgl"), vec![dir.join("LWJGL-util.jar")]);
+        assert!(find_jars(&dir.join("missing"), "lwjgl").is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn offline_uuid_is_stable_name_based_v3() {

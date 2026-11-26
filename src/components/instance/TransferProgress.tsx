@@ -58,7 +58,7 @@ export const TransferProgress: React.FC<TransferProgressProps> = ({ stages, prog
                 ) : (
                   <Circle className="h-4 w-4 shrink-0 text-slate-600" />
                 )}
-                <span className={done ? "text-slate-400" : active ? "font-semibold text-white" : "text-slate-500"}>
+                <span aria-live="polite" className={done ? "text-slate-400" : active ? "font-semibold text-white" : "text-slate-400"}>
                   {stage.label}
                 </span>
                 {active && known && (
@@ -79,7 +79,7 @@ export const TransferProgress: React.FC<TransferProgressProps> = ({ stages, prog
                       <div className="h-full w-1/3 animate-pulse rounded-full bg-brand/70" />
                     )}
                   </div>
-                  <div className="flex items-center justify-between gap-3 text-[11px] text-slate-400">
+                  <div className="flex items-center justify-between gap-3 text-2xs text-slate-400">
                     <span className="min-w-0 truncate font-mono">
                       {progress?.retry ? `${t.transfer.retrying(progress.retry)} · ` : ""}
                       {progress?.message}

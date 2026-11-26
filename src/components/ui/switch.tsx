@@ -1,5 +1,6 @@
 import * as React from "react";
 import { motion } from "motion/react";
+import { SPRING_TOGGLE } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 interface SwitchProps {
@@ -20,7 +21,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         disabled={disabled}
         onClick={() => onCheckedChange(!checked)}
         className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-white/10 p-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-light disabled:cursor-not-allowed disabled:opacity-50",
+          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-white/10 p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50",
           checked ? "bg-brand" : "bg-white/10",
           className
         )}
@@ -30,7 +31,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         <motion.span
           initial={false}
           animate={{ x: checked ? 16 : 0 }}
-          transition={{ type: "spring", stiffness: 600, damping: 30 }}
+          transition={SPRING_TOGGLE}
           className="pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm"
         />
       </button>

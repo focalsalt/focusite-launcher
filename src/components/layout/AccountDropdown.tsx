@@ -16,6 +16,7 @@ import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { preloadSkinManagerView, preloadMicrosoftLoginModal } from "@/lib/startupOrchestrator";
 import { useI18n } from "@/i18n";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 interface AccountDropdownProps {
   accounts: UserAccount[];
@@ -40,6 +41,8 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ left: number; top: number; width: number } | null>(null);
+
+  useFocusTrap(dropdownRef, isOpen && coords !== null, () => setIsOpen(false));
 
   const updatePosition = useCallback(() => {
     if (containerRef.current) {
@@ -94,6 +97,8 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
       <button
         type="button"
         onClick={handleToggle}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
         className="flex h-14 w-full select-none items-center justify-between px-4 transition-colors hover:bg-white/5 active:bg-white/10"
       >
         <div className="flex min-w-0 items-center gap-3">
@@ -114,7 +119,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
             <span className="truncate text-xs font-bold tracking-tight text-slate-100">
               {activeAccount.username}
             </span>
-            <div className="flex items-center gap-1 text-[10px]">
+            <div className="flex items-center gap-1 text-3xs">
               {isVerified ? (
                 <>
                   <ShieldCheck className="h-3 w-3 text-emerald-400 shrink-0" />
@@ -148,6 +153,10 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
             {isOpen && coords && (
               <motion.div
                 ref={dropdownRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.account.signedInList}
+                tabIndex={-1}
                 style={{
                   position: "fixed",
                   left: coords.left,
@@ -161,7 +170,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
                 className="z-[9999] overflow-hidden rounded-xl border border-white/15 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-2xl select-none"
               >
                 {/* Account List Header */}
-                <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                <div className="px-2 py-1 text-3xs font-semibold tracking-wider text-slate-400 uppercase">
                   {t.account.signedInList}
                 </div>
 

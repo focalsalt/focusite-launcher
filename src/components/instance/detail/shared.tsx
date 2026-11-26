@@ -44,7 +44,7 @@ export function PackItem({
   /** Optional trailing control (e.g. a delete button). */
   action?: React.ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const effectiveBytes = pack.sizeBytes ?? pack.size ?? 0;
   const sizeMb = (effectiveBytes / (1024 * 1024)).toFixed(2);
   const sizeStr =
@@ -58,18 +58,18 @@ export function PackItem({
         <div>
           <div className="flex items-center gap-2">
             <span className="font-semibold text-slate-200">{pack.filename}</span>
-            <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-white/10 text-slate-300">
+            <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-300">
               {sizeStr}
             </Badge>
           </div>
           {pack.description && (
-            <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">{pack.description}</p>
+            <p className="text-2xs text-slate-400 mt-0.5 line-clamp-1">{pack.description}</p>
           )}
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <span className="text-[11px] text-slate-500 font-mono">
-          {pack.modified ? new Date(pack.modified * 1000).toLocaleDateString("zh-TW") : t.shared.localPackage}
+        <span className="text-2xs text-slate-400 font-mono">
+          {pack.modified ? new Date(pack.modified * 1000).toLocaleDateString(language) : t.shared.localPackage}
         </span>
         {action}
       </div>
@@ -77,7 +77,7 @@ export function PackItem({
   );
 }
 
-export function ModItem({
+export const ModItem = React.memo(function ModItem({
   name,
   version,
   desc,
@@ -88,7 +88,8 @@ export function ModItem({
   version: string;
   desc: string;
   enabled: boolean;
-  onToggle: (checked: boolean) => void;
+  /** Pass a stable function, or the row re-renders with its list. */
+  onToggle: (name: string, checked: boolean) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -96,21 +97,21 @@ export function ModItem({
       <div>
         <div className="flex items-center gap-2">
           <span className="font-semibold text-slate-200">{name}</span>
-          <Badge variant="outline" className="text-[10px] py-0 px-1.5 border-white/10 text-slate-300">
+          <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-300">
             {version}
           </Badge>
         </div>
-        <p className="text-[11px] text-slate-400 mt-0.5">{desc}</p>
+        <p className="text-2xs text-slate-400 mt-0.5">{desc}</p>
       </div>
       <div className="flex items-center gap-2.5">
-        <span className="text-[11px] text-slate-400 font-medium">
+        <span className="text-2xs text-slate-400 font-medium">
           {enabled ? t.common.enabled : t.common.disabled}
         </span>
-        <Switch checked={enabled} onCheckedChange={onToggle} />
+        <Switch checked={enabled} onCheckedChange={(checked) => onToggle(name, checked)} />
       </div>
     </div>
   );
-}
+});
 
 
 /** Placeholder rows shown while an instance's files are being listed. */

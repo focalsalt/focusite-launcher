@@ -49,8 +49,6 @@ interface SidebarProps {
   onCreateInstance?: () => void;
   onImportInstance?: () => void;
   runningInstances?: Record<string, RunningInstanceInfo>;
-  isDark: boolean;
-  onToggleTheme: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -213,6 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onMouseEnter={preloadImportModpackDialog}
                 onClick={onImportInstance}
+                aria-label={t.shell.importInstance}
                 className="flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
               >
                 <FolderDown className="h-3.5 w-3.5" />
@@ -227,6 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onMouseEnter={preloadCreateInstanceDialog}
                 onClick={onCreateInstance}
+                aria-label={t.shell.createNewInstance}
                 className="flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -249,7 +249,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {instances.length === 0 ? (
           <div className="px-5 py-6 text-center space-y-1">
-            <p className="text-[11px] text-slate-500">{t.shell.noInstances}</p>
+            <p className="text-2xs text-slate-400">{t.shell.noInstances}</p>
           </div>
         ) : (
           sortForSidebar(instances).map((inst) => {
@@ -319,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <span className="truncate text-xs font-semibold text-slate-200 leading-snug">
                       {inst.name}
                     </span>
-                    <span className="truncate text-[10px] text-slate-400 font-mono mt-0.5">
+                    <span className="truncate text-3xs text-slate-400 font-mono mt-0.5">
                       {inst.needsSetup ? t.common.unknown : `${inst.loader} · ${inst.version}`}
                     </span>
                   </div>
