@@ -1,4 +1,4 @@
-import { slideVariants } from "@/lib/motion";
+import { slideVariants, DURATION } from "@/lib/motion";
 import React, { useEffect, useState, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { ExternalLink, Calendar, Image as ImageIcon, Megaphone } from "lucide-react";
@@ -212,7 +212,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ subNav, direction: direction
                 <motion.article
                   key={item.id}
                   whileHover={{ y: -4 }}
-                  transition={{ duration: 0.15 }}
+                  transition={{ duration: DURATION.base }}
                   onClick={() => void openExternal(item.readMoreLink)}
                   className="group cursor-pointer flex flex-col rounded-2xl border border-white/10 bg-slate-900/60 hover:border-brand-light/50 hover:bg-slate-900/90 transition-all duration-200 overflow-hidden shadow-xl"
                 >
@@ -305,7 +305,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ subNav, direction: direction
                 <motion.article
                   key={patch.id}
                   whileHover={{ y: -4 }}
-                  transition={{ duration: 0.15 }}
+                  transition={{ duration: DURATION.base }}
                   onClick={() => setSelectedPatch(patch)}
                   className="group cursor-pointer flex flex-col rounded-2xl border border-white/10 bg-slate-900/60 hover:border-brand-light/50 hover:bg-slate-900/90 transition-all duration-200 overflow-hidden shadow-xl"
                 >

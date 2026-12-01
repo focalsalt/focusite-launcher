@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React from "react";
 import { motion } from "motion/react";
 import { Check, Download, Heart, Package } from "lucide-react";
@@ -29,7 +30,7 @@ export const ProjectRow = React.memo(({ project, active, checked, onSelect }: Pr
     initial={{ opacity: 0, y: 6 }}
     animate={{ opacity: 1, y: 0 }}
     whileTap={{ scale: 0.985 }}
-    transition={{ type: "spring", stiffness: 500, damping: 36 }}
+    transition={SPRING_LIST}
     className={cn(
       "flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors",
       active

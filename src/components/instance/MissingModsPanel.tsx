@@ -144,7 +144,7 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
                           {idx + 1}. {mod.name}
                         </span>
                         {mod.projectId !== 0 && (
-                          <Badge variant="outline" className="text-[9px] font-mono text-slate-400">
+                          <Badge variant="outline" className="text-3xs font-mono text-slate-400">
                             ID: {mod.projectId}
                           </Badge>
                         )}

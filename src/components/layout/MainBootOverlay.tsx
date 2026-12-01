@@ -1,3 +1,4 @@
+import { DURATION, EASE } from "@/lib/motion";
 import React from "react";
 import { motion } from "motion/react";
 import { useI18n } from "@/i18n";
@@ -17,7 +18,7 @@ export const MainBootOverlay: React.FC = () => {
       exit={{
         opacity: 0,
         scale: 1.012,
-        transition: { duration: 0.22, ease: "easeOut" },
+        transition: { duration: DURATION.slow, ease: EASE.enter },
       }}
       className="absolute inset-0 top-9 z-50 flex flex-col items-center justify-center bg-canvas select-none overflow-hidden"
       style={{

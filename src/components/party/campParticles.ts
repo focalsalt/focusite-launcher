@@ -19,6 +19,10 @@ import type { Rgb } from "./lightmap";
 
 const smokeUrls = Object.values(import.meta.glob("../../assets/party/particle/big_smoke_*.png", { eager: true, import: "default" })) as string[];
 const leafUrls = Object.values(import.meta.glob("../../assets/party/particle/leaf_*.png", { eager: true, import: "default" })) as string[];
+const cherryUrls = Object.values(import.meta.glob("../../assets/party/particle/cherry_*.png", { eager: true, import: "default" })) as string[];
+/** Four sprites each of orange, red and yellow, in that order (the glob sorts by path). */
+const poplarUrls = Object.values(import.meta.glob("../../assets/party/particle/*_poplar_*.png", { eager: true, import: "default" })) as string[];
+const paleUrls = Object.values(import.meta.glob("../../assets/party/particle/pale_oak_*.png", { eager: true, import: "default" })) as string[];
 const genericByName = import.meta.glob("../../assets/party/particle/generic_*.png", { eager: true, import: "default" }) as Record<string, string>;
 /** generic_0..7 in order; SmokeParticle plays them from 7 down to 0 over its life. */
 const genericUrls = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => genericByName[`../../assets/party/particle/generic_${i}.png`]);
@@ -46,7 +50,8 @@ interface Particle {
   roll: number;
   rollSpeed: number;
   color: Rgb;
-  /** FallingLeavesParticle state. */
+  /** FallingLeavesParticle state. Leaves swirl; cherry petals drift off towards `flow` (radians) instead. */
+  flow?: number;
   rotSpeed: number;
   spinAcceleration: number;
   swirlPeriod: number;
@@ -61,18 +66,22 @@ interface Particle {
 
 export interface ParticleWorld {
   firePos: Vector3;
+  oakFoliage: Rgb;
   animateTick: (center: Vector3, visit: (id: number, x: number, y: number, z: number, block: number, sky: number, below: number) => void) => void;
   lightAt: (pos: Vector3) => [number, number];
   groundAt: (x: number, z: number) => number | null;
 }
 
-/** TintedParticleLeavesBlock chance for birch leaves (Blocks.BIRCH_LEAVES). */
-const BIRCH_LEAF_CHANCE = 0.01;
-/** FallingLeavesParticle$TintedLeavesProvider: fall acceleration 0.07, wind 10, swirl on, no flow-away, size 2, initial fall 0.021. */
-const LEAF_FALL = 0.07;
-const LEAF_WIND = 10;
-const LEAF_SIZE = 2;
-const LEAF_Y_SPEED = 0.021;
+/** TintedParticleLeavesBlock chance for birch and oak leaves, and the untinted pale oak and cherry leaves'. */
+const LEAF_CHANCE = 0.01;
+const PALE_LEAF_CHANCE = 0.02;
+const CHERRY_LEAF_CHANCE = 0.1;
+/**
+ * FallingLeavesParticle providers. Tinted leaves: fall acceleration 0.07, wind 10, swirl, size 2, initial fall 0.021.
+ * Cherry: fall acceleration 0.25, wind 2, flow-away, size 1, no initial fall.
+ */
+const LEAF = { fall: 0.07, wind: 10, size: 2, ySpeed: 0.021 };
+const CHERRY = { fall: 0.25, wind: 2, size: 1, ySpeed: 0 };
 
 const rnd = Math.random;
 const sign = () => (rnd() < 0.5 ? -1 : 1);
@@ -95,7 +104,7 @@ const baseSize = () => 0.1 * (rnd() * 0.5 + 0.5) * 2;
 /** Campfire smoke and embers, falling birch leaves and fireflies, drawn as camera-facing quads lit by the lightmap. */
 export const createParticles = async (u: McUniforms) => {
   // Pack every sprite into one 16px-cell atlas.
-  const urls = [...smokeUrls, ...leafUrls, lavaUrl, fireflyUrl, ...genericUrls];
+  const urls = [...smokeUrls, ...leafUrls, lavaUrl, fireflyUrl, ...genericUrls, ...cherryUrls, ...poplarUrls, ...paleUrls];
   const images = await Promise.all(urls.map((url) => new TextureLoader().loadAsync(url).then((t) => t.image as HTMLImageElement)));
   const cols = 8;
   const rows = Math.ceil(images.length / cols);
@@ -119,6 +128,16 @@ export const createParticles = async (u: McUniforms) => {
   const LAVA = LEAF0 + leafUrls.length;
   const FIREFLY = LAVA + 1;
   const GENERIC0 = FIREFLY + 1;
+  const CHERRY0 = GENERIC0 + genericUrls.length;
+  const POPLAR0 = CHERRY0 + cherryUrls.length;
+  const PALE0 = POPLAR0 + poplarUrls.length;
+  /** Leaves whose falling sprites come coloured: [first sprite, count]. */
+  const COLOURED: Record<number, [number, number]> = {
+    [B.ORANGE_LEAVES]: [POPLAR0, 4],
+    [B.RED_LEAVES]: [POPLAR0 + 4, 4],
+    [B.YELLOW_LEAVES]: [POPLAR0 + 8, 4],
+    [B.PALE_OAK_LEAVES]: [PALE0, paleUrls.length],
+  };
 
   const material = new ShaderMaterial({
     uniforms: { atlas: { value: atlas }, mcLightmap: u.mcLightmap, fogColor: { value: [1, 1, 1] }, fogNear: { value: 0 }, fogFar: { value: 1 } },
@@ -153,22 +172,25 @@ export const createParticles = async (u: McUniforms) => {
       oAlpha: p.alpha ?? 1, xd: 0, yd: 0, zd: 0, age: 0, size: baseSize(), alpha: 1, roll: 0, rollSpeed: 0, color: [1, 1, 1], rotSpeed: 0, spinAcceleration: 0, swirlPeriod: 0, gravity: 0, ...p });
 
   /** LeavesBlock.makeFallingLeavesParticles + FallingLeavesParticle constructor, for a leaf block with its min corner at x/y/z (blocks). */
-  const spawnLeaf = (x: number, y: number, z: number) => {
+  const spawnLeaf = (x: number, y: number, z: number, color: Rgb | "cherry", sprites: [number, number] = [LEAF0, leafUrls.length]) => {
     const f = rnd();
+    const cherry = color === "cherry";
+    const type = cherry ? CHERRY : LEAF;
     add({
       kind: "leaf",
       x: x + rnd(),
       y: y - 0.05,
       z: z + rnd(),
-      yd: -LEAF_Y_SPEED,
-      size: LEAF_SIZE * (rnd() < 0.5 ? 0.05 : 0.075),
+      yd: -type.ySpeed,
+      size: type.size * (rnd() < 0.5 ? 0.05 : 0.075),
       lifetime: 300,
-      sprite: LEAF0 + Math.floor(rnd() * leafUrls.length),
-      color: BIRCH_FOLIAGE,
+      sprite: cherry ? CHERRY0 + Math.floor(rnd() * cherryUrls.length) : sprites[0] + Math.floor(rnd() * sprites[1]),
+      color: cherry ? [1, 1, 1] : color,
+      flow: cherry ? (f * 60 * Math.PI) / 180 : undefined,
       rotSpeed: ((rnd() < 0.5 ? -30 : 30) * Math.PI) / 180,
       spinAcceleration: ((rnd() < 0.5 ? -5 : 5) * Math.PI) / 180,
       swirlPeriod: ((1000 + f * 3000) * Math.PI) / 180,
-      gravity: LEAF_FALL * 1.2 * 0.0025,
+      gravity: type.fall * 1.2 * 0.0025,
     });
   };
 
@@ -216,9 +238,15 @@ export const createParticles = async (u: McUniforms) => {
           lifetime: Math.floor(16 / (rnd() * 0.8 + 0.2)),
           sprite: LAVA,
         });
-      } else if (id === B.LEAVES) {
+      } else if (Voxels.leaves(id)) {
+        const cherry = id === B.CHERRY_LEAVES;
         // The block below must not have a full top face (leaves and solid blocks stop it).
-        if (rnd() < BIRCH_LEAF_CHANCE && !Voxels.opaque(below) && below !== B.LEAVES) spawnLeaf(bx, by, bz);
+        const chance = cherry ? CHERRY_LEAF_CHANCE : id === B.PALE_OAK_LEAVES ? PALE_LEAF_CHANCE : LEAF_CHANCE;
+        if (rnd() < chance && !Voxels.opaque(below) && !Voxels.leaves(below)) {
+          const coloured = COLOURED[id];
+          const tinted = id === B.LEAVES ? BIRCH_FOLIAGE : w.oakFoliage;
+          spawnLeaf(bx, by, bz, cherry ? "cherry" : coloured ? [1, 1, 1] : tinted, coloured);
+        }
       } else if (id === B.FIREFLY_BUSH) {
         // FireflyBushBlock.animateTick: getMaxLocalRawBrightness <= 13 and nextDouble <= 0.7.
         if (Math.max(block, sky - skyDarken) <= 13 && rnd() <= 0.7) {
@@ -289,10 +317,11 @@ export const createParticles = async (u: McUniforms) => {
           p.zd *= 0.96;
           break;
         case "leaf": {
-          // FallingLeavesParticle.tick: a swirl that widens over its life, gravity, and a spin that speeds up.
+          // FallingLeavesParticle.tick: a swirl (or a drift) that widens over its life, gravity, and a spin that speeds up.
           const f = Math.min(p.age / 300, 1);
-          const da = f * Math.cos(f * p.swirlPeriod) * LEAF_WIND;
-          const db = f * Math.sin(f * p.swirlPeriod) * LEAF_WIND;
+          const drift = CHERRY.wind * f ** 1.25;
+          const da = p.flow === undefined ? f * Math.cos(f * p.swirlPeriod) * LEAF.wind : Math.cos(p.flow) * drift;
+          const db = p.flow === undefined ? f * Math.sin(f * p.swirlPeriod) * LEAF.wind : Math.sin(p.flow) * drift;
           p.xd += da * 0.0025;
           p.zd += db * 0.0025;
           p.yd -= p.gravity;

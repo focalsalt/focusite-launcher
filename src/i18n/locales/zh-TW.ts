@@ -104,7 +104,7 @@ export const zhTW = {
   },
   location: {
     title: "讓營地跟著你所在地的天空走？",
-    body: "營地可以依你所在地的日出日落、天氣與雲量改變環境。這只是營地的附屬功能，只會取得約 1 公里精度的位置來查詢天氣，不會儲存或上傳你的精確位置。",
+    body: "營地可以依你所在地的日出日落、天氣與雲量改變環境。不開啟時，日出日落固定為 06:00 與 18:00，天氣維持晴天。這只是營地的附屬功能，只會取得約 1 公里精度的位置來查詢天氣與氣候，不會儲存或上傳你的精確位置。",
     note: "之後可在「設定」中隨時更改。",
     allow: "允許",
     deny: "不用了",
@@ -1345,6 +1345,9 @@ export const zhTW = {
     E_VERSION_FILE_BROKEN: "版本檔無法讀取或已損毀，請刪除後重新安裝此版本",
   },
   errors: {
+    loadInstancesFailed: (m: string) => `無法讀取實例清單：${m}`,
+    loadAccountsFailed: (m: string) => `無法讀取帳號：${m}`,
+    stopFailed: (m: string) => `無法停止遊戲：${m}`,
     onlineSearchFailed: (m: string) => `搜尋失敗：${m}`,
     groupFailed: (m: string) => `無法建立群組：${m}`,
     launchFailed: (m: string) => `無法啟動遊戲：${m}`,

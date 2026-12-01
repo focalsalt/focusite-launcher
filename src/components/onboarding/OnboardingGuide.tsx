@@ -1,3 +1,4 @@
+import { SPRING_DIALOG } from "@/lib/motion";
 import React, { useEffect, useLayoutEffect, useState, useId, useRef } from "react";
 import { motion } from "motion/react";
 import { FolderDown, Plus, Sparkles } from "lucide-react";
@@ -220,7 +221,7 @@ const TourStep: React.FC<TourStepProps> = ({ index, onBack, onNext, onSkip }) =>
         key={`card-${index}`}
         initial={{ opacity: 0, x: -8 }}
         animate={{ opacity: 1, x: 0 }}
-        transition={{ type: "spring", stiffness: 450, damping: 32 }}
+        transition={SPRING_DIALOG}
         className="absolute w-72 space-y-3 rounded-2xl border border-white/15 bg-slate-900 p-4 shadow-2xl"
         style={{ top, left }}
       >

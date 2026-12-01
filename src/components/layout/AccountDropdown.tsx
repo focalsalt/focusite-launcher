@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -164,7 +165,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
                 initial={{ opacity: 0, y: -4, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                transition={{ duration: 0.15 }}
+                transition={{ duration: DURATION.base }}
                 className="z-[9999] overflow-hidden rounded-xl border border-white/15 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-2xl select-none"
               >
                 {/* Account List Header */}

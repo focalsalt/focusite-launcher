@@ -30,6 +30,11 @@ import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { useInstances } from "@/hooks/useInstances";
 import { useNavigation } from "@/hooks/useNavigation";
 import { useRunningInstances } from "@/hooks/useRunningInstances";
+import { startCampEnvironment } from "@/components/party/useCampEnvironment";
+import { setCampGameRunning, watchCampWindow } from "@/components/party/campThrottle";
+import { useI18n } from "@/i18n";
+import { toUserMessage } from "@/lib/errorMessage";
+import { toast } from "@/lib/toast";
 
 // Views outside the first screen load lazily, which keeps the Three.js engine out of the main bundle.
 const NewsView = lazy(() => import("@/views/NewsView").then((m) => ({ default: m.NewsView })));
@@ -65,6 +70,7 @@ export default function App() {
 }
 
 function MainApp() {
+  const { t } = useI18n();
   const [isInitialDataLoaded, setIsInitialDataLoaded] = useState<boolean>(false);
   const bootStage = useBootSequence(isInitialDataLoaded);
   const { currentView, viewDirection, setViewDirection, showView, navigate, news, home, settings } = useNavigation();
@@ -95,7 +101,13 @@ function MainApp() {
   );
   const { showOnboarding, closeOnboarding, skipOnboarding, askLocation, answerLocation } = useFirstRun();
 
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  // The camp's location and weather stay current whichever page is open.
+  useEffect(() => startCampEnvironment(), []);
+
+  useEffect(() => watchCampWindow(), []);
+  const hasRunningGame = Object.keys(runningInstances).length > 0;
+  useEffect(() => setCampGameRunning(hasRunningGame), [hasRunningGame]);
+
   const [isExitConfirmOpen, setIsExitConfirmOpen] = useState<boolean>(false);
   const [isCreateInstanceOpen, setIsCreateInstanceOpen] = useState<boolean>(false);
   const [isImportModpackOpen, setIsImportModpackOpen] = useState<boolean>(false);
@@ -111,30 +123,37 @@ function MainApp() {
 
   useEffect(() => {
     let isMounted = true;
-    Promise.all([
+    // Each list loads on its own: a broken instances folder must not look like being signed out.
+    Promise.allSettled([
       instanceService.listInstances(),
       authService.listAccounts(),
-    ])
-      .then(([instList, accList]) => {
-        if (isMounted) {
-          setInstances(instList);
-          if (instList.length > 0) {
-            setSelectedInstanceId(instList[0].id);
-          }
-
-          setAccounts(accList);
-          if (accList.length > 0) {
-            skipOnboarding();
-            const active = accList.find((a) => a.isActive) || accList[0];
-            setActiveAccountId(active.id);
-          }
-          setIsInitialDataLoaded(true);
+    ]).then(([instResult, accResult]) => {
+      if (!isMounted) return;
+      if (instResult.status === "fulfilled") {
+        const instList = instResult.value;
+        setInstances(instList);
+        if (instList.length > 0) {
+          setSelectedInstanceId(instList[0].id);
         }
-      })
-      .catch((err) => {
-        console.error("Initialization failed:", err);
-        if (isMounted) setIsInitialDataLoaded(true);
-      });
+      } else {
+        console.error("Failed to load instances:", instResult.reason);
+        toast(t.errors.loadInstancesFailed(toUserMessage(instResult.reason)), "error");
+      }
+
+      if (accResult.status === "fulfilled") {
+        const accList = accResult.value;
+        setAccounts(accList);
+        if (accList.length > 0) {
+          skipOnboarding();
+          const active = accList.find((a) => a.isActive) || accList[0];
+          setActiveAccountId(active.id);
+        }
+      } else {
+        console.error("Failed to load accounts:", accResult.reason);
+        toast(t.errors.loadAccountsFailed(toUserMessage(accResult.reason)), "error");
+      }
+      setIsInitialDataLoaded(true);
+    });
 
     return () => {
       isMounted = false;
@@ -199,8 +218,6 @@ function MainApp() {
     onHomeNavChange: home.change,
     settingsNav: settings.nav,
     onSettingsNavChange: settings.change,
-    searchQuery,
-    onSearchChange: setSearchQuery,
     onCreateInstance: handleCreateInstance,
     onImportInstance: handleImportInstance,
   };
@@ -317,7 +334,6 @@ function MainApp() {
                     <Suspense fallback={null}>
                       <InstancesView
                         instances={instances}
-                        searchQuery={searchQuery}
                         runningInstances={runningInstances}
                         onInstancesChanged={refreshInstances}
                         onInstanceDuplicated={refreshInstances}

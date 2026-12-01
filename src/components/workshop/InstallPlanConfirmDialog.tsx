@@ -216,7 +216,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
             {plan.optional_dependencies.length > 0 && (
               <div className="space-y-2">
                 <h3 className="text-xs font-medium text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <HardDrive className="w-3.5 h-3.5 text-purple-400" />
+                  <HardDrive className="w-3.5 h-3.5 text-brand-light" />
                   {t.installPlan.optionalDeps}
                 </h3>
                 <div className="space-y-1.5">
@@ -228,7 +228,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                         onClick={() => !opt.already_installed && toggleOptional(opt.version_id)}
                         className={cn(
                           "flex items-center justify-between p-2.5 rounded-lg border text-sm cursor-pointer transition-colors",
-                          opt.already_installed ? "bg-white/[0.02] border-white/5 opacity-60" : isChecked ? "bg-purple-500/10 border-purple-500/30" : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04]",
+                          opt.already_installed ? "bg-white/[0.02] border-white/5 opacity-60" : isChecked ? "bg-brand/10 border-brand/30" : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04]",
                         )}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -247,7 +247,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                               {t.workshop.installed}
                             </Badge>
                           ) : (
-                            <span className="text-xs font-mono text-purple-300/80">
+                            <span className="text-xs font-mono text-brand-light/80">
                               {formatBytes(opt.size)}
                             </span>
                           )}

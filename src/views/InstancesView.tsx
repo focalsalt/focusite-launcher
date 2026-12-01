@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import { clearCachedFiles } from "@/lib/instanceFilesCache";
 import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
@@ -29,11 +30,11 @@ import { useI18n } from "@/i18n";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useLastValue } from "@/lib/useExitMount";
+import { useInstanceSearch } from "@/lib/instanceSearch";
 import { cn } from "@/lib/utils";
 
 interface InstancesViewProps {
   instances: MinecraftInstance[];
-  searchQuery: string;
   runningInstances?: Record<string, RunningInstanceInfo>;
   onSelectInstance: (instanceId: string) => void;
   onLaunchInstance: (instanceId: string) => void;
@@ -45,7 +46,6 @@ interface InstancesViewProps {
 
 export const InstancesView: React.FC<InstancesViewProps> = ({
   instances,
-  searchQuery,
   runningInstances = {},
   onSelectInstance,
   onLaunchInstance,
@@ -55,6 +55,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   onInstanceDeleted,
 }) => {
   const { t, language } = useI18n();
+  const searchQuery = useInstanceSearch();
 
   const formatLastLaunched = (ms?: number): string =>
     ms ? new Date(ms).toLocaleString(language) : t.instances.neverPlayed;
@@ -144,12 +145,12 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
     }));
   };
 
-  const filtered = instances.filter((it) =>
-    it.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    it.version.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    it.loader.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (it.group && it.group.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filtered = useMemo(() => {
+    const needle = searchQuery.toLowerCase();
+    return instances.filter((it) =>
+      [it.name, it.version, it.loader, it.group].some((field) => field?.toLowerCase().includes(needle)),
+    );
+  }, [instances, searchQuery]);
 
   const groupedInstances = useMemo(() => {
     const groups: Record<string, MinecraftInstance[]> = {};
@@ -165,7 +166,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
       groups[t.common.unknown] = unknown;
     }
     return groups;
-  }, [filtered]);
+  }, [filtered, t]);
 
   return (
     <motion.div
@@ -209,9 +210,11 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
               const isCollapsed = collapsedGroups[groupName];
               return (
                 <div key={groupName} className="space-y-3">
-                  <div
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
                     onClick={() => toggleGroupCollapse(groupName)}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.04] border border-white/5 cursor-pointer transition-colors"
+                    className="flex w-full items-center justify-between p-2.5 rounded-xl bg-white/[0.02] hover:bg-white/[0.04] border border-white/5 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center gap-2">
                       <Folder className="w-4 h-4 text-brand-light" />
@@ -226,11 +229,11 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     <motion.div
                       className="text-slate-400"
                       animate={{ rotate: isCollapsed ? 0 : 180 }}
-                      transition={{ duration: 0.2 }}
+                      transition={{ duration: DURATION.slow }}
                     >
                       <ChevronDown className="w-4 h-4" />
                     </motion.div>
-                  </div>
+                  </button>
 
                   <AnimatePresence initial={false}>
                   {!isCollapsed && (
@@ -239,7 +242,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: "auto", opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: 0.25, ease: "easeInOut" }}
+                      transition={{ duration: DURATION.slow, ease: "easeInOut" }}
                       className="overflow-hidden -mx-1 px-1 -my-1 py-1"
                     >
                     {/* At least 3 per row; wider windows fit more (each card is at least 380px unless that would drop below 3 columns). */}
@@ -271,7 +274,16 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     </div>
                     <div>
                       <CardTitle className="text-base font-bold text-slate-100 group-hover:text-brand-light transition-colors">
-                        {inst.name}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectInstance(inst.id);
+                          }}
+                          className="cursor-pointer text-left"
+                        >
+                          {inst.name}
+                        </button>
                       </CardTitle>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                         {inst.needsSetup ? (

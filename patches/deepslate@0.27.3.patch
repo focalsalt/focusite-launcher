@@ -1,0 +1,286 @@
+diff --git a/lib/math/Util.js b/lib/math/Util.js
+index f308b79b3b7a862e84cb3e16500e29b26b343c35..f89698a75e370bc9a9780bf04ac7750f4e27d552 100644
+--- a/lib/math/Util.js
++++ b/lib/math/Util.js
+@@ -80,7 +80,7 @@ export function binarySearch(n, n2, predicate) {
+     return n;
+ }
+ export function getSeed(x, y, z) {
+-    let seed = BigInt.asIntN(64, BigInt(x) * BigInt(3129871) ^ BigInt(z) * BigInt(116129781) ^ BigInt(y));
++    let seed = BigInt.asIntN(64, BigInt(Math.imul(x, 3129871)) ^ BigInt(z) * BigInt(116129781) ^ BigInt(y));
+     seed = BigInt.asIntN(64, BigInt.asIntN(64, seed * seed * BigInt(42317861)) + BigInt.asIntN(64, seed * BigInt(11)));
+     return seed >> BigInt(16);
+ }
+diff --git a/lib/math/noise/PerlinNoise.js b/lib/math/noise/PerlinNoise.js
+index aff404613a4d19c7cdc4986e018b391cc7bb9d98..f12b028039fcc50fb930e66950ac2137c29fefcc 100644
+--- a/lib/math/noise/PerlinNoise.js
++++ b/lib/math/noise/PerlinNoise.js
+@@ -1,6 +1,12 @@
+ import { Interval } from '../Interval.js';
+ import { intFloor, lerp3, smoothstep } from '../Util.js';
+ import { GradientNoise } from './GradientNoise.js';
++// GradientNoise.gradDot over a flat table: same values, no nested array lookups in the hot path.
++const GRADIENTS = Float64Array.from(GradientNoise.GRADIENT.flat());
++function dot(hash, x, y, z) {
++    const i = (hash & 15) * 3;
++    return GRADIENTS[i] * x + GRADIENTS[i + 1] * y + GRADIENTS[i + 2] * z;
++}
+ export class PerlinNoise extends GradientNoise {
+     static RANGE = Interval.ofSymmetric(2);
+     static STANDARD_DEVIATION = 0.2702247831245211;
+@@ -26,20 +32,21 @@ export class PerlinNoise extends GradientNoise {
+         return this.sampleAndLerp(floorX, floorY, floorZ, relativeX, relativeY, relativeZ, relativeY);
+     }
+     sampleAndLerp(x, y, z, relativeX, relativeY, relativeZ, originalRelativeY) {
+-        const x0 = this.permute(x);
+-        const x1 = this.permute(x + 1);
+-        const xy00 = this.permute(x0 + y);
+-        const xy01 = this.permute(x0 + y + 1);
+-        const xy10 = this.permute(x1 + y);
+-        const xy11 = this.permute(x1 + y + 1);
+-        const d000 = GradientNoise.gradDot(this.permute(xy00 + z), relativeX, relativeY, relativeZ);
+-        const d100 = GradientNoise.gradDot(this.permute(xy10 + z), relativeX - 1.0, relativeY, relativeZ);
+-        const d010 = GradientNoise.gradDot(this.permute(xy01 + z), relativeX, relativeY - 1.0, relativeZ);
+-        const d110 = GradientNoise.gradDot(this.permute(xy11 + z), relativeX - 1.0, relativeY - 1.0, relativeZ);
+-        const d001 = GradientNoise.gradDot(this.permute(xy00 + z + 1), relativeX, relativeY, relativeZ - 1.0);
+-        const d101 = GradientNoise.gradDot(this.permute(xy10 + z + 1), relativeX - 1.0, relativeY, relativeZ - 1.0);
+-        const d011 = GradientNoise.gradDot(this.permute(xy01 + z + 1), relativeX, relativeY - 1.0, relativeZ - 1.0);
+-        const d111 = GradientNoise.gradDot(this.permute(xy11 + z + 1), relativeX - 1.0, relativeY - 1.0, relativeZ - 1.0);
++        const p = this.perms;
++        const x0 = p[x & 255];
++        const x1 = p[(x + 1) & 255];
++        const xy00 = p[(x0 + y) & 255];
++        const xy01 = p[(x0 + y + 1) & 255];
++        const xy10 = p[(x1 + y) & 255];
++        const xy11 = p[(x1 + y + 1) & 255];
++        const d000 = dot(p[(xy00 + z) & 255], relativeX, relativeY, relativeZ);
++        const d100 = dot(p[(xy10 + z) & 255], relativeX - 1.0, relativeY, relativeZ);
++        const d010 = dot(p[(xy01 + z) & 255], relativeX, relativeY - 1.0, relativeZ);
++        const d110 = dot(p[(xy11 + z) & 255], relativeX - 1.0, relativeY - 1.0, relativeZ);
++        const d001 = dot(p[(xy00 + z + 1) & 255], relativeX, relativeY, relativeZ - 1.0);
++        const d101 = dot(p[(xy10 + z + 1) & 255], relativeX - 1.0, relativeY, relativeZ - 1.0);
++        const d011 = dot(p[(xy01 + z + 1) & 255], relativeX, relativeY - 1.0, relativeZ - 1.0);
++        const d111 = dot(p[(xy11 + z + 1) & 255], relativeX - 1.0, relativeY - 1.0, relativeZ - 1.0);
+         const xAlpha = smoothstep(relativeX);
+         const yAlpha = smoothstep(originalRelativeY);
+         const zAlpha = smoothstep(relativeZ);
+diff --git a/lib/math/random/XoroshiroRandom.js b/lib/math/random/XoroshiroRandom.js
+index 59d9d253f2c9005c003379cd2b9fe92777bbb407..62c382b56e384113c6e666af49bf1e97eb30ae10 100644
+--- a/lib/math/random/XoroshiroRandom.js
++++ b/lib/math/random/XoroshiroRandom.js
+@@ -127,7 +127,7 @@ export class XoroshiroPositionalRandom {
+     }
+     at(x, y, z) {
+         const positionSeed = getSeed(x, y, z);
+-        const seedLo = positionSeed ^ this.seedLo;
++        const seedLo = BigInt.asUintN(64, positionSeed ^ this.seedLo);
+         return new XoroshiroRandom([seedLo, this.seedHi]);
+     }
+     fromHashOf(name) {
+diff --git a/lib/worldgen/Aquifer.js b/lib/worldgen/Aquifer.js
+index 5d281a3fafe7dce9f5a0e088f171c8c66869b53a..f6ef25ea76b07bcef4a87c75079c19c6538b8af3 100644
+--- a/lib/worldgen/Aquifer.js
++++ b/lib/worldgen/Aquifer.js
+@@ -64,7 +64,7 @@ export class NoiseAquifer {
+     static X_SPACING = 16;
+     static Y_SPACING = 12;
+     static Z_SPACING = 16;
+-    static SURFACE_SAMPLING = [[-2, -1], [-1, -1], [0, -1], [1, -1], [-3, 0], [-2, 0], [-1, 0], [0, 0], [1, 0], [-2, 1], [-1, 1], [0, 1], [1, 1]];
++    static SURFACE_SAMPLING = [[0, 0], [-2, -1], [-1, -1], [0, -1], [1, -1], [-3, 0], [-2, 0], [-1, 0], [1, 0], [-2, 1], [-1, 1], [0, 1], [1, 1]];
+     minGridX;
+     minGridY;
+     minGridZ;
+@@ -97,7 +97,7 @@ export class NoiseAquifer {
+         this.aquiferLocationCache = Array(totalGridSize).fill(undefined);
+         this.surfaceLevelCache = new Map();
+         const maxAdjustedSurfaceLevel = this.adjustSurfaceLevel(this.maxSurfaceLevel(this.fromGridX(this.minGridX, 0), this.fromGridZ(this.minGridZ, 0), this.fromGridX(this.maxGridX, 9), this.fromGridZ(this.maxGridZ, 9)));
+-        this.skipSamplingAboveY = this.fromGridY(this.gridY(maxAdjustedSurfaceLevel + 12) + 1, 11);
++        this.skipSamplingAboveY = this.fromGridY(this.gridY(maxAdjustedSurfaceLevel + 12) + 1, 11) - 1;
+     }
+     computeSubstance(blockX, blockY, blockZ, density) {
+         if (density > 0) {
+@@ -129,7 +129,7 @@ export class NoiseAquifer {
+                     let location = this.aquiferLocationCache[index];
+                     if (location === undefined) {
+                         const random = this.random.at(spacedGridX, spacedGridY, spacedGridZ);
+-                        location = BlockPos.create(this.fromGridX(spacedGridX, random.nextInt(10)), this.fromGridY(spacedGridY, random.nextInt(10)), this.fromGridZ(spacedGridZ, random.nextInt(10)));
++                        location = BlockPos.create(this.fromGridX(spacedGridX, random.nextInt(10)), this.fromGridY(spacedGridY, random.nextInt(9)), this.fromGridZ(spacedGridZ, random.nextInt(10)));
+                         this.aquiferLocationCache[index] = location;
+                     }
+                     const dx = location[0] - blockX;
+@@ -235,7 +235,7 @@ export class NoiseAquifer {
+         let lowestPreliminarySurface = Number.MAX_SAFE_INTEGER;
+         let surfaceAtCenterIsUnderGlobalFluidLevel = false;
+         for (const [xOffset, zOffset] of NoiseAquifer.SURFACE_SAMPLING) {
+-            const sampleX = x + (zOffset << 4);
++            const sampleX = x + (xOffset << 4);
+             const sampleZ = z + (zOffset << 4);
+             const surfaceLevel = this.surfaceLevel(sampleX, sampleZ);
+             const adjustedSurfaceLevel = this.adjustSurfaceLevel(surfaceLevel);
+@@ -249,9 +249,8 @@ export class NoiseAquifer {
+                     if (start) {
+                         surfaceAtCenterIsUnderGlobalFluidLevel = true;
+                     }
+-                    else {
+-                        return globalFluidAtSurface;
+-                    }
++                    if (y + 12 > adjustedSurfaceLevel) {
++                        return globalFluidAtSurface; }
+                 }
+             }
+             lowestPreliminarySurface = Math.min(lowestPreliminarySurface, surfaceLevel);
+@@ -311,20 +310,20 @@ export class NoiseAquifer {
+             return this.computeRandomizedFluidSurfaceLevel(x, y, z, lowestSurfaceLevel);
+         }
+         else {
+-            return Number.MIN_SAFE_INTEGER;
++            return -32512;
+         }
+     }
+     computeRandomizedFluidSurfaceLevel(x, y, z, lowestSurfaceLevel) {
+         const fluidLevelCellX = Math.floor(x / 16);
+         const fluidLevelCellY = Math.floor(y / 40);
+-        const fluidLevelCellZ = Math.floor(z / 40);
++        const fluidLevelCellZ = Math.floor(z / 16);
+         const fluidCellMiddleY = fluidLevelCellY * 40 + 20;
+         const fluidLevelSpread = this.config.fluidLevelSpread.compute(DensityFunction.context(fluidLevelCellX, fluidLevelCellY, fluidLevelCellZ));
+-        const fluidLevelSpreadQuantized = quantize(fluidLevelSpread, 3);
++        const fluidLevelSpreadQuantized = quantize(Math.fround(fluidLevelSpread * 10), 3);
+         return Math.min(lowestSurfaceLevel, fluidCellMiddleY + fluidLevelSpreadQuantized);
+     }
+     computeFluidType(x, y, z, globalFluid, fluidSurfaceLevel) {
+-        if (fluidSurfaceLevel <= -10 && !globalFluid.type.is(BlockState.LAVA)) {
++        if (fluidSurfaceLevel <= -10 && fluidSurfaceLevel !== -32512 && !globalFluid.type.is(BlockState.LAVA)) {
+             const lava = this.config.lava.compute(DensityFunction.context(Math.floor(x / 64), Math.floor(y / 40), Math.floor(z / 64)));
+             if (Math.abs(lava) > 0.3) {
+                 return BlockState.LAVA;
+diff --git a/lib/worldgen/DensityFunction.js b/lib/worldgen/DensityFunction.js
+index 9d6d37b7c73738aab092d94eabbfc542777df0f5..dc82774d253fbea22752de4cfbc2eee18c1d3038 100644
+--- a/lib/worldgen/DensityFunction.js
++++ b/lib/worldgen/DensityFunction.js
+@@ -201,9 +201,20 @@ export class DensityFunction {
+             super();
+             this.input = input;
+         }
++        // Remembers the last position only: enough for a subtree read several times while evaluating one point.
++        lastX;
++        lastY;
++        lastZ;
++        lastValue;
+         compute(context) {
+-            // TODO: add caching
+-            return this.input.compute(context);
++            const { x, y, z } = context;
++            if (x !== this.lastX || y !== this.lastY || z !== this.lastZ) {
++                this.lastValue = this.input.compute(context);
++                this.lastX = x;
++                this.lastY = y;
++                this.lastZ = z;
++            }
++            return this.lastValue;
+         }
+         mapChildren(visitor) {
+             return new Cache(visitor.apply(this.input));
+@@ -225,6 +236,11 @@ export class DensityFunction {
+             this.cellSizeY = cellSizeY;
+             this.values = new Map();
+         }
++        // Corners of the last cell, indexed by bits x=1, y=2, z=4.
++        cellX;
++        cellY;
++        cellZ;
++        corners = new Array(8);
+         compute({ x: blockX, y: blockY, z: blockZ }) {
+             const w = this.cellSizeXz;
+             const h = this.cellSizeY;
+@@ -234,20 +250,43 @@ export class DensityFunction {
+             const firstX = Math.floor(blockX / w) * w;
+             const firstY = Math.floor(blockY / h) * h;
+             const firstZ = Math.floor(blockZ / w) * w;
+-            const noise000 = () => this.computeCorner(firstX, firstY, firstZ);
+-            const noise001 = () => this.computeCorner(firstX, firstY, firstZ + w);
+-            const noise010 = () => this.computeCorner(firstX, firstY + h, firstZ);
+-            const noise011 = () => this.computeCorner(firstX, firstY + h, firstZ + w);
+-            const noise100 = () => this.computeCorner(firstX + w, firstY, firstZ);
+-            const noise101 = () => this.computeCorner(firstX + w, firstY, firstZ + w);
+-            const noise110 = () => this.computeCorner(firstX + w, firstY + h, firstZ);
+-            const noise111 = () => this.computeCorner(firstX + w, firstY + h, firstZ + w);
+-            return lazyLerp3(x, y, z, noise000, noise100, noise010, noise110, noise001, noise101, noise011, noise111);
++            if (firstX !== this.cellX || firstY !== this.cellY || firstZ !== this.cellZ) {
++                this.cellX = firstX;
++                this.cellY = firstY;
++                this.cellZ = firstZ;
++                this.corners.fill(undefined);
++            }
++            // As in lazyLerp, a corner with zero weight is never computed.
++            const low = this.lerpFace(0, x, y);
++            return z === 0 ? low : low + z * (this.lerpFace(4, x, y) - low);
++        }
++        lerpFace(i, x, y) {
++            const low = this.lerpEdge(i, x);
++            return y === 0 ? low : low + y * (this.lerpEdge(i + 2, x) - low);
++        }
++        lerpEdge(i, x) {
++            const low = this.corner(i);
++            return x === 0 ? low : low + x * (this.corner(i + 1) - low);
++        }
++        corner(i) {
++            let value = this.corners[i];
++            if (value === undefined) {
++                value = this.corners[i] = this.computeCorner(this.cellX + (i & 1) * this.cellSizeXz, this.cellY + ((i >> 1) & 1) * this.cellSizeY, this.cellZ + (i >> 2) * this.cellSizeXz);
++            }
++            return value;
+         }
+         computeCorner(x, y, z) {
+-            return computeIfAbsent(this.values, `${x} ${y} ${z}`, () => {
+-                return this.input.compute(DensityFunction.context(x, y, z));
+-            });
++            // Exact for the world's coordinate range: |x|, |z| < 2^25.
++            const columnKey = x * 67108864 + z;
++            let column = this.values.get(columnKey);
++            if (column === undefined) {
++                this.values.set(columnKey, column = new Map());
++            }
++            let value = column.get(y);
++            if (value === undefined) {
++                column.set(y, value = this.input.compute(DensityFunction.context(x, y, z)));
++            }
++            return value;
+         }
+         mapChildren(visitor) {
+             return new Interpolated(visitor.apply(this.input), this.cellSizeXz, this.cellSizeY);
+diff --git a/lib/worldgen/NoiseChunk.js b/lib/worldgen/NoiseChunk.js
+index 286814efb91684938d19ae47518ddfa5fbc4d930..42d189d4998ff522b6dd719376c453bfef74d6a8 100644
+--- a/lib/worldgen/NoiseChunk.js
++++ b/lib/worldgen/NoiseChunk.js
+@@ -16,7 +16,7 @@ export class NoiseChunk {
+         }
+         else {
+             const aquiferRandom = this.randomState.getOrCreateRandom(Identifier.create('aquifer'));
+-            this.aquifer = new NoiseAquifer(settings.aquifers, aquiferRandom, volume, globalFluidPicker);
++            this.aquifer = new NoiseAquifer(this.randomState.aquifers, aquiferRandom, volume, globalFluidPicker);
+         }
+     }
+ }
+diff --git a/lib/worldgen/RandomState.js b/lib/worldgen/RandomState.js
+index f4ad4abb5c3569ec6fac610a36c9731d95d3c4bf..aa82ba377f0f138de7149e5b5d489cb26eadb014 100644
+--- a/lib/worldgen/RandomState.js
++++ b/lib/worldgen/RandomState.js
+@@ -1,5 +1,6 @@
+ import { Registry } from '../core/index.js';
+ import { BlendedNoise, computeIfAbsent, DensityFunction, Identifier, LegacyRandom, XoroshiroRandom } from '../index.js';
++import { AquiferConfig } from './Aquifer.js';
+ import { Climate } from './biome/index.js';
+ import { MaterialSystem } from './MaterialSystem.js';
+ import { NoiseRouter } from './NoiseRouter.js';
+@@ -20,6 +21,10 @@ export class RandomState {
+         const preliminarySurface = this.router.chunkSurfaceLevel;
+         this.surfaceSystem = new MaterialSystem(this, settings.defaultBlock, settings.seaLevel, preliminarySurface, this.random);
+         this.sampler = Climate.Sampler.fromRouter(this.router);
++        // Aquifer functions need seeded noise too; without this they all sample 0.
++        this.aquifers = settings.aquifers
++            ? AquiferConfig.mapAll(settings.aquifers, this.createVisitor(settings.legacyRandomSource))
++            : undefined;
+     }
+     createVisitor(legacyRandom) {
+         const mapped = new Map();

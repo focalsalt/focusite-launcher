@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Sparkles, Trash2 } from "lucide-react";
@@ -30,7 +31,7 @@ export const InstallListBar: React.FC<InstallListBarProps> = ({ entries, isResol
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ type: "spring", stiffness: 500, damping: 34 }}
+              transition={SPRING_LIST}
               className="shrink-0"
             >
               <Button

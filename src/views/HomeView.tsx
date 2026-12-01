@@ -1,5 +1,5 @@
 import { slideVariants } from "@/lib/motion";
-import React, { useRef, useEffect } from "react";
+import React, { useRef, useEffect, lazy, Suspense } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Plus, FolderDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,8 +7,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { HomeSubNav, MinecraftInstance, UserAccount } from "@/types/navigation";
 import { useI18n } from "@/i18n";
-import { PartyView } from "@/components/party/PartyView";
 import { RecentQuickPlay } from "@/components/home/RecentQuickPlay";
+
+// Loaded on first visit: it pulls in the Three.js engine.
+const PartyView = lazy(() => import("@/components/party/PartyView").then((m) => ({ default: m.PartyView })));
 
 const HOME_SUB_NAV_ORDER: Record<HomeSubNav, number> = {
   overview: 0,
@@ -124,7 +126,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         )}
 
         {/* 2. 區域網路共遊 */}
-        {subNav === "p2p" && <PartyView account={account} />}
+        {subNav === "p2p" && (
+          <Suspense fallback={null}>
+            <PartyView account={account} />
+          </Suspense>
+        )}
       </motion.div>
     </AnimatePresence>
   );

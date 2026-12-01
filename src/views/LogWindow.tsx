@@ -85,7 +85,7 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
           <span className="text-slate-400 select-none shrink-0 w-16">
             {new Date(log.timestamp).toLocaleTimeString(language)}
           </span>
-          <span className={cn("text-[9px] px-1 rounded border uppercase select-none shrink-0", tagColor)}>
+          <span className={cn("text-3xs px-1 rounded border uppercase select-none shrink-0", tagColor)}>
             {log.stream}
           </span>
         </>
