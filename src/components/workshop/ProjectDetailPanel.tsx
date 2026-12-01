@@ -1,3 +1,4 @@
+import { SPRING_PANEL } from "@/lib/motion";
 import React from "react";
 import { motion } from "motion/react";
 import { AlertTriangle, Clock, Download, ExternalLink, Heart, Loader2, Package, Scale, X } from "lucide-react";
@@ -57,7 +58,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
       initial={{ width: 0, opacity: 0 }}
       animate={{ width: DETAIL_WIDTH, opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
-      transition={{ type: "spring", stiffness: 420, damping: 40, mass: 0.8 }}
+      transition={SPRING_PANEL}
       className="shrink-0 overflow-hidden border-l border-white/10 bg-slate-950/60"
     >
       <div className="flex h-full flex-col" style={{ width: DETAIL_WIDTH }}>

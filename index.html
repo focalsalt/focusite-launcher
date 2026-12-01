@@ -166,6 +166,17 @@
         </div>
       </div>
     </div>
+    <script>
+      // Same language rule as src/i18n/language.ts.
+      (function () {
+        var lang = null;
+        try { lang = localStorage.getItem("focusite_language"); } catch (e) {}
+        if (lang !== "zh-TW" && lang !== "en-US") lang = navigator.language.toLowerCase().indexOf("zh") === 0 ? "zh-TW" : "en-US";
+        if (lang !== "en-US") return;
+        document.documentElement.lang = lang;
+        document.querySelector(".inline-subtitle").textContent = "Preparing the workspace...";
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

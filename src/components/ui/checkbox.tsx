@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import * as React from "react";
 import { Check } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
@@ -36,7 +37,7 @@ export const Checkbox = React.forwardRef<HTMLButtonElement, CheckboxProps>(
               initial={{ scale: 0, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0, opacity: 0 }}
-              transition={{ duration: 0.12 }}
+              transition={{ duration: DURATION.fast }}
             >
               <Check className="h-3 w-3 stroke-[2.5]" />
             </motion.div>

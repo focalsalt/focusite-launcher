@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
@@ -150,7 +151,7 @@ export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screen
                               scale: isCurrent ? 1 : 0.78,
                               opacity: isCurrent ? 1 : distance === 1 ? 0.5 : 0,
                             }}
-                            transition={{ type: "spring", stiffness: 380, damping: 34 }}
+                            transition={SPRING_LIST}
                             style={{ width: cardW, zIndex: 10 - distance, pointerEvents: distance > 1 ? "none" : "auto" }}
                             className={cn(
                               "absolute aspect-video cursor-pointer select-none overflow-hidden rounded-2xl border",

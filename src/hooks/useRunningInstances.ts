@@ -103,6 +103,7 @@ export function useRunningInstances(activeAccount: UserAccount, defaultInstanceI
       setRunningInstances((prev) => without(prev, targetId));
     } catch (err) {
       console.error("Kill instance error:", err);
+      toast(t.errors.stopFailed(toUserMessage(err)), "error");
     }
   };
 

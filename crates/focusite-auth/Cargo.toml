@@ -10,8 +10,14 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
-uuid.workspace = true
 dotenvy.workspace = true
 keyring = { workspace = true }
 base64 = "0.22"
+
+# Token encryption off Windows (DPAPI covers Windows); the tests exercise it everywhere.
+[target.'cfg(not(windows))'.dependencies]
 aes-gcm = "0.10"
+
+[dev-dependencies]
+aes-gcm = "0.10"
+uuid.workspace = true

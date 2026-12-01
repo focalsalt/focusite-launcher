@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -251,7 +252,7 @@ export const SelectContent: React.FC<SelectContentProps> = ({
           initial={{ opacity: 0, scale: 0.96, y: coords.flipped ? 4 : -4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: coords.flipped ? 4 : -4 }}
-          transition={{ duration: 0.12 }}
+          transition={{ duration: DURATION.fast }}
           style={{
             transformOrigin: coords.flipped ? "bottom" : "top",
             position: "fixed",

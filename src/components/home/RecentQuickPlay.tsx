@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React, { useEffect, useState } from "react";
 import { Globe, Play, Server } from "lucide-react";
 import { motion } from "motion/react";
@@ -116,7 +117,7 @@ export const RecentQuickPlay: React.FC<RecentQuickPlayProps> = ({ instances, ref
               key={it.key}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ type: "spring", stiffness: 500, damping: 36 }}
+              transition={SPRING_LIST}
               className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-2.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-slate-900/70 text-slate-400">
                 <QuickPlayIcon icon={it.icon} fallback={fallbackIcon} />

@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import { useLayoutEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,7 @@ export function SlidingIndicator({
     <motion.div
       initial={false}
       animate={{ x: box.x, width: box.w }}
-      transition={{ type: "spring", stiffness: 500, damping: 35 }}
+      transition={SPRING_LIST}
       className={cn("pointer-events-none absolute left-0", className)}
     />
   );

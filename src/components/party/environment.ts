@@ -4,8 +4,8 @@ import type { Rgb } from "./lightmap";
 /** Colours are 0..1 in Minecraft's own colour space; alpha last. */
 export type Rgba = [number, number, number, number];
 
-/** Overworld / birch forest base values (dimension_type/overworld.json, worldgen/biome/birch_forest.json). */
-const BIOME_SKY: Rgb = [0x7a / 255, 0xa5 / 255, 1];
+/** Overworld base values (dimension_type/overworld.json); the sky colour is the biome's, birch_forest by default. */
+const DEFAULT_SKY = 0x7aa5ff;
 const BASE_FOG: Rgb = [0xc0 / 255, 0xd8 / 255, 1];
 const BASE_CLOUD: Rgba = [1, 1, 1, 0xcc / 255];
 const NIGHT_SKY_LIGHT: Rgb = [0x7a / 255, 0x7a / 255, 1];
@@ -29,6 +29,8 @@ export interface Env {
   celestialAlpha: number;
   /** Level.skyDarken: (int) (15 - gameplay/sky_light_level); what block logic (fireflies) subtracts from sky light. */
   skyDarken: number;
+  /** gameplay/eyeblossom_open. */
+  eyeblossomOpen: boolean;
 }
 
 type Value = number | string;
@@ -88,6 +90,7 @@ const sample = (name: string, tick: number): number[] => {
   return a.map((x, i) => x + (b[i] - x) * t);
 };
 
+const rgbOf = (hex: number): Rgb => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpN = <T extends number[]>(a: T, b: readonly number[], t: number) => a.map((x, i) => lerp(x, b[i], t)) as T;
 const mul = <T extends number[]>(a: T, b: readonly number[]) => a.map((x, i) => x * (b[i] ?? 1)) as T;
@@ -115,11 +118,11 @@ const CLOUD_SUNRISE_ALPHA = 0.35;
  * `rain` and `thunder` are the 0..1 weather levels; `flash` brightens the sky during a lightning flash (0..1);
  * `cloud` is the 0..1 cloud cover, which slightly greys and dims clear skies (it fades out as rain takes over).
  */
-export const environmentAt = (tick: number, rain: number, thunder: number, flash = 0, cloud = 0): Env => {
+export const environmentAt = (tick: number, rain: number, thunder: number, flash = 0, cloud = 0, sky = DEFAULT_SKY, fog?: number): Env => {
   const t = ((tick % 24000) + 24000) % 24000;
   const env: Env = {
-    skyColor: mul([...BIOME_SKY] as Rgb, sample("sky_color", t)),
-    fogColor: mul([...BASE_FOG] as Rgb, sample("fog_color", t)),
+    skyColor: mul(rgbOf(sky), sample("sky_color", t)),
+    fogColor: mul(fog === undefined ? ([...BASE_FOG] as Rgb) : rgbOf(fog), sample("fog_color", t)),
     cloudColor: mul([...BASE_CLOUD] as Rgba, sample("cloud_color", t)),
     sunriseColor: sample("sunrise_sunset_color", t) as Rgba,
     skyLightColor: sample("sky_light_color", t).slice(0, 3) as Rgb,
@@ -130,6 +133,7 @@ export const environmentAt = (tick: number, rain: number, thunder: number, flash
     starAngle: sample("star_angle", t)[0],
     celestialAlpha: 1 - rain,
     skyDarken: 0,
+    eyeblossomOpen: t >= 12600 && t < 23401,
   };
   let skyLightLevel = SKY_LIGHT_LEVEL * sample("sky_light_level", t)[0];
   const layers: Array<[keyof typeof WEATHER, number]> = [["rain", rain - thunder], ["thunder", thunder]];

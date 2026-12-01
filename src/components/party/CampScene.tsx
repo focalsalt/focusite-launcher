@@ -30,9 +30,11 @@ import { applyEntityLighting, BLOCK, CampWorld, createMcUniforms, loadCampWorld 
 import { createSky, createWeather, Sky, WeatherRenderer } from "./campSky";
 import { createParticles, Particles } from "./campParticles";
 import type { McTime } from "./dayCycle";
+import { currentCampFrameInterval } from "./campThrottle";
 import { environmentAt, fogColorFor, RENDER_DISTANCE } from "./environment";
 import { fillLightmap, lightmapColor, tickFlicker } from "./lightmap";
 import type { Weather } from "./weather";
+import { biomeWeather, CAMP_BIOMES, type CampBiome } from "./campBiomes";
 
 export const MAX_PARTY = 8;
 
@@ -616,13 +618,23 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
   const flatDir: [number, number] = [CAMERA_DIR.x, CAMERA_DIR.z];
   const flatLen = Math.hypot(...flatDir);
   let stagesDone = 0;
+  // Terrain generation is the slow part: it fills most of the world's own stage before that stage completes.
+  let terrainDone = 0;
+  const report = () => onProgress((stagesDone + terrainDone) / 4);
   const stage = <T,>(task: Promise<T>): Promise<T> =>
     task.then((value) => {
-      onProgress(++stagesDone / 4);
+      stagesDone++;
+      report();
       return value;
     });
+  const loadWorld = loadCampWorld(uniforms, [flatDir[0] / flatLen, flatDir[1] / flatLen], (fraction) => {
+    terrainDone = fraction * 0.9;
+    report();
+  }).finally(() => {
+    terrainDone = 0;
+  });
   Promise.all([
-    stage(loadCampWorld(uniforms, [flatDir[0] / flatLen, flatDir[1] / flatLen])),
+    stage(loadWorld),
     stage(createSky()),
     stage(createWeather(uniforms)),
     stage(createParticles(uniforms)),
@@ -648,6 +660,8 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
     })
     .catch((e) => {
       console.error("CampScene: failed to load camp world", e);
+      // A failed load counts as ready too, or returning to the page shows the loading screen forever.
+      ready = true;
       onReady();
     });
 
@@ -907,14 +921,16 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
       flicker = tickFlicker(flicker);
     }
     const toward = (v: number, target: number) => (v < target ? Math.min(target, v + WEATHER_RATE * dt) : Math.max(target, v - WEATHER_RATE * dt));
-    rain = toward(rain, weather === "clear" ? 0 : 1);
-    thunder = toward(thunder, weather === "thunder" ? 1 : 0);
+    const biome: CampBiome = CAMP_BIOMES[world.biome];
+    const falling = biomeWeather(weather, biome);
+    rain = toward(rain, falling === "clear" ? 0 : 1);
+    thunder = toward(thunder, falling === "thunder" ? 1 : 0);
     cloud = toward(cloud, cloudTarget);
-    const flash = weatherFx.update(world, camera.position, rain, thunder, weather === "snow", t);
+    const flash = weatherFx.update(world, camera.position, rain, thunder, falling === "snow", t);
 
     // One real day is one Minecraft day: 1000 ticks per real hour.
     const tick = time.tick + ((performance.now() - timeAt) / 3_600_000) * 1000;
-    const env = environmentAt(tick, rain, thunder, flash, cloud);
+    const env = environmentAt(tick, rain, thunder, flash, cloud, biome.sky, biome.fog);
     const lightEnv = { skyFactor: env.skyLightFactor, skyLightColor: env.skyLightColor, flicker };
     fillLightmap(lightmapData, lightEnv);
     uniforms.mcLightmap.value.needsUpdate = true;
@@ -942,7 +958,7 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
     (scene.fog as Fog).color.setRGB(fog[0], fog[1], fog[2], SRGBColorSpace);
     renderer.setClearColor((scene.fog as Fog).color);
     sky.update(env, fog, camera, time.day, t);
-    world.update(t);
+    world.update(t, env.eyeblossomOpen);
     // Random block ticks centre on the local player (your seat), as ClientLevel.animateTick centres on the player.
     const self = [...actors.values()].find((a) => a.slot === 0);
     particles?.update(world, camera, self ? self.wrap.position : world.firePos, dt, env.skyDarken, { color: fog, near: FOG_START * BLOCK, far: FOG_END * BLOCK });
@@ -958,8 +974,10 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
   let raf = 0;
   let last = performance.now();
   const loop = (now: number) => {
-    // Uncapped: one frame per display refresh.
+    // One frame per display refresh while in use; slower or not at all in the background.
     raf = requestAnimationFrame(loop);
+    const interval = currentCampFrameInterval();
+    if (interval === null || now - last < interval) return;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     step(dt, now / 1000);

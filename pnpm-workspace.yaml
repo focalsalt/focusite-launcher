@@ -1,0 +1,2 @@
+patchedDependencies:
+  deepslate@0.27.3: patches/deepslate@0.27.3.patch

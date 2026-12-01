@@ -1,3 +1,4 @@
+import { DURATION, EASE } from "@/lib/motion";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence, type HTMLMotionProps } from "motion/react";
@@ -252,7 +253,7 @@ export const TooltipContent = React.forwardRef<
             scale: 0.95,
             x: "-50%",
           }}
-          transition={{ duration: 0.15, ease: "easeOut" }}
+          transition={{ duration: DURATION.base, ease: EASE.enter }}
           style={{
             position: "fixed",
             top: placeBottom ? top : undefined,

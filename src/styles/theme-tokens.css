@@ -71,13 +71,6 @@
   color: var(--fc-neutral-100);
 }
 
-/* Tailwind hues without a token of their own, darkened so they stay readable on light surfaces */
-:root[data-scheme="light"] {
-  --color-sky-400: oklch(50% 0.134 242.749);
-  --color-purple-300: oklch(43.8% 0.218 303.724);
-  --color-purple-400: oklch(49.6% 0.265 301.924);
-}
-
 /* The ambient glow behind the workspace is for dark surfaces; on light ones it turns grey. */
 :root[data-scheme="light"] .fc-glow {
   opacity: 0.35;

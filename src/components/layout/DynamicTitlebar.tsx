@@ -1,3 +1,4 @@
+import { setInstanceSearch, useInstanceSearch } from "@/lib/instanceSearch";
 import React from "react";
 import { Search, Plus, FolderDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,11 +21,28 @@ interface DynamicTitlebarProps {
   onHomeNavChange: (nav: HomeSubNav) => void;
   settingsNav?: SettingsSubNav;
   onSettingsNavChange?: (nav: SettingsSubNav) => void;
-  searchQuery: string;
-  onSearchChange: (query: string) => void;
   onCreateInstance: () => void;
   onImportInstance?: () => void;
 }
+
+const InstanceSearchBox: React.FC = () => {
+  const { t } = useI18n();
+  const query = useInstanceSearch();
+  return (
+    <div className="flex flex-1 items-center justify-center px-6 max-w-md mx-auto">
+      <div className="relative w-full">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 z-10 pointer-events-none" />
+        <Input
+          type="text"
+          value={query}
+          onChange={(e) => setInstanceSearch(e.target.value)}
+          placeholder={t.shell.searchInstances}
+          className="pl-9 h-8 rounded-xl"
+        />
+      </div>
+    </div>
+  );
+};
 
 export const DynamicTitlebar: React.FC<DynamicTitlebarProps> = ({
   currentView,
@@ -34,8 +52,6 @@ export const DynamicTitlebar: React.FC<DynamicTitlebarProps> = ({
   onHomeNavChange,
   settingsNav = "general",
   onSettingsNavChange,
-  searchQuery,
-  onSearchChange,
   onCreateInstance,
   onImportInstance,
 }) => {
@@ -86,18 +102,7 @@ export const DynamicTitlebar: React.FC<DynamicTitlebarProps> = ({
             {t.shell.instanceOverview}
           </h2>
 
-          <div className="flex flex-1 items-center justify-center px-6 max-w-md mx-auto">
-            <div className="relative w-full">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 z-10 pointer-events-none" />
-              <Input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={t.shell.searchInstances}
-                className="pl-9 h-8 rounded-xl"
-              />
-            </div>
-          </div>
+          <InstanceSearchBox />
 
           <div className="flex items-center gap-2 shrink-0">
             <Button

@@ -18,6 +18,10 @@ export const SPRING_PRESS = spring(500, 25);
 export const SPRING_TOGGLE = spring(600, 30);
 export const SPRING_DIALOG = spring(450, 30);
 export const SPRING_TOAST = spring(420, 34, 0.7);
+/** Items that move or reorder: list rows, selection indicators. */
+export const SPRING_LIST = spring(500, 36);
+/** Side panels and drawers. */
+export const SPRING_PANEL = spring(420, 40);
 
 const FADE_IN = { duration: DURATION.slow, ease: EASE.enter };
 const FADE_OUT = { duration: DURATION.fast, ease: EASE.exit };

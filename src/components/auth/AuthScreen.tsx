@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -68,7 +69,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: DURATION.slow }}
             className="w-full max-w-md space-y-6 text-center"
           >
             <div className="space-y-3">
@@ -121,7 +122,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.2 }}
+            transition={{ duration: DURATION.slow }}
             className="w-full max-w-md"
           >
             <Card className="border-white/10 bg-slate-900/95 backdrop-blur-2xl shadow-2xl">
@@ -198,7 +199,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                       <motion.div
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18 }}
+                        transition={{ duration: DURATION.slow }}
                         className="space-y-4"
                       >
                         <div className="space-y-2 text-center">

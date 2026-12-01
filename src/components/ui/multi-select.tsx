@@ -1,3 +1,4 @@
+import { SPRING_LIST, DURATION } from "@/lib/motion";
 import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, X } from "lucide-react";
@@ -82,7 +83,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({ options, value, onChan
                   initial={{ opacity: 0, scale: 0.85 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.85 }}
-                  transition={{ type: "spring", stiffness: 500, damping: 34 }}
+                  transition={SPRING_LIST}
                 >
                   <Badge variant="outline" className="gap-1 border-brand-light/40 bg-brand/10 py-0.5 pl-2 pr-1 text-2xs text-brand-light">
                     <span className="max-w-[10rem] truncate">{o.label}</span>
@@ -114,7 +115,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({ options, value, onChan
             initial={{ opacity: 0, scale: 0.96, y: -4 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: -4 }}
-            transition={{ duration: 0.12 }}
+            transition={{ duration: DURATION.fast }}
             style={{ transformOrigin: "top" }}
             className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-white/15 bg-slate-900/98 p-1.5 text-xs text-slate-100 shadow-2xl backdrop-blur-2xl [scrollbar-width:none]"
           >
