@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ask as askDialog, open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -378,7 +379,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                transition={SPRING_LIST}
                 className="flex min-h-0 flex-1 flex-col justify-center gap-5 px-6"
               >
                 <div className="mx-auto w-full max-w-xl space-y-1.5">
@@ -478,7 +479,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
-                transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                transition={SPRING_LIST}
                 className="flex min-h-0 flex-1"
               >
                 <FilterSidebar

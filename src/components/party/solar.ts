@@ -46,8 +46,11 @@ const CIVIL = -6;
 const HORIZON = -0.833;
 const GOLDEN = 6;
 
-/** [elevation, tick] while the sun rises; the setting half is the mirror image around noon (tick 30000). */
-const RISING: Array<[number, number]> = [[CIVIL, 22200], [HORIZON, 23100], [GOLDEN, 24000]];
+/**
+ * [elevation, tick] while the sun rises; the setting half is the mirror image around noon (tick 30000).
+ * At tick 23218 (and its mirror 12782) the day timeline's sun_angle puts the sun on the horizon.
+ */
+const RISING: Array<[number, number]> = [[CIVIL, 22200], [HORIZON, 23218], [GOLDEN, 24000]];
 const mirror = (tick: number) => 60000 - tick;
 
 /** Tick for a sun elevation inside the twilight band (clamped to its ends). */
@@ -74,7 +77,7 @@ const crossing = (loc: Location, t0: number, t1: number, target: number): number
 };
 
 /**
- * The camp's Minecraft time of day at `ms` for a place: sunrise is tick 23100, sunset 12900, solar noon 6000 and solar
+ * The camp's Minecraft time of day at `ms` for a place: sunrise is tick 23218, sunset 12782, solar noon 6000 and solar
  * midnight 18000, with twilight (sun between -6 and +6 degrees) filling 22200..24000 and 12000..13800.
  * Polar day or night keeps the sun inside the band it reaches: with a noon sun below the golden band the setting half is
  * the rising half played backwards (no jump); otherwise it is the mirror image, and a midnight sun that never set makes the

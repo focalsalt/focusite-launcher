@@ -1,3 +1,4 @@
+import { SPRING_LIST } from "@/lib/motion";
 import React, {
   useEffect,
   useLayoutEffect,
@@ -157,7 +158,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         transition={
           isScrolling
             ? { duration: 0 }
-            : { type: "spring", stiffness: 500, damping: 38 }
+            : SPRING_LIST
         }
       />
 
@@ -307,7 +308,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           initial={{ scale: 0, opacity: 0 }}
                           animate={{ scale: 1, opacity: 1 }}
                           exit={{ scale: 0, opacity: 0 }}
-                          transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                          transition={SPRING_LIST}
                           className="absolute -bottom-1 -right-1 z-10 flex h-4 w-4 items-center justify-center rounded-md border border-slate-900 bg-slate-800 shadow-md overflow-hidden ring-1 ring-brand-light"
                         >
                           <Tip label={t.shell.runningAs(runningInfo.accountName || t.shell.player)} className="h-full w-full">

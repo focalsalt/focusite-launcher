@@ -82,7 +82,7 @@ export const SkinThumbnail: React.FC<SkinThumbnailProps> = ({
           )}
         >
           <ImageOff className="h-4 w-4 text-slate-600 mb-0.5" />
-          <span className="text-[8px] text-slate-400 font-mono">NO TEXTURE</span>
+          <span className="text-3xs text-slate-400 font-mono">NO TEXTURE</span>
         </div>
       </Tip>
     );

@@ -106,7 +106,7 @@ export const enUS: I18nDictionary = {
   },
   location: {
     title: "Let the camp follow the sky where you are?",
-    body: "The camp can change with your area's sunrise and sunset, weather and cloud cover. This is only an extra for the camp: it asks for a location accurate to about 1 km to look up the weather, and never stores or uploads your exact position.",
+    body: "The camp can change with your area's sunrise and sunset, weather and cloud cover. Without it, sunrise and sunset stay at 06:00 and 18:00 and the sky stays clear. This is only an extra for the camp: it asks for a location accurate to about 1 km to look up the weather and climate, and never stores or uploads your exact position.",
     note: "You can change this any time in Settings.",
     allow: "Allow",
     deny: "No thanks",
@@ -1347,6 +1347,9 @@ export const enUS: I18nDictionary = {
     E_VERSION_FILE_BROKEN: "A version file is unreadable or damaged. Delete it and reinstall the version.",
   },
   errors: {
+    loadInstancesFailed: (m: string) => `Couldn't load the instances: ${m}`,
+    loadAccountsFailed: (m: string) => `Couldn't load the accounts: ${m}`,
+    stopFailed: (m: string) => `Couldn't stop the game: ${m}`,
     onlineSearchFailed: (m: string) => `Search failed: ${m}`,
     groupFailed: (m: string) => `Couldn't create the group: ${m}`,
     launchFailed: (m: string) => `Couldn't start the game: ${m}`,

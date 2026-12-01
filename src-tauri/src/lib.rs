@@ -14,7 +14,7 @@ static STARTUP_HANDOVER_DONE: AtomicBool = AtomicBool::new(false);
 /// Returns the WebView2 Chromium browser arguments required to keep the hidden main window responsive,
 /// preventing timer throttling, renderer deprioritization, and occluded window freezing.
 pub fn get_webview2_browser_arguments() -> &'static str {
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
+    "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding"
 }
 
 /// Determines whether the startup splash window is allowed to become visible.
@@ -426,7 +426,7 @@ mod tests {
         assert!(args.contains("CalculateNativeWinOcclusion"));
         assert!(args.contains("msWebOOUI"));
         assert!(args.contains("msPdfOOUI"));
-        assert!(args.contains("msSmartScreenProtection"));
+        assert!(!args.contains("msSmartScreenProtection"));
     }
 
     #[test]
