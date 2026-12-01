@@ -29,13 +29,12 @@ export function useBootSequence(isInitialDataLoaded: boolean): BootStage {
     const remainingDelay = computeRemainingSplashDelay({
       bootStartTimeMs: bootStartTimeRef.current,
       nowMs: performance.now(),
-      minSplashDurationMs: 400,
     });
 
-    let mountTimer: number | undefined;
     let rafId1 = 0;
     let rafId2 = 0;
     let rafId3 = 0;
+    let rafId4 = 0;
 
     const timer = window.setTimeout(() => {
       if (hasRevealedWindowRef.current) return;
@@ -51,9 +50,9 @@ export function useBootSequence(isInitialDataLoaded: boolean): BootStage {
           rafId2 = window.requestAnimationFrame(() => {
             setBootStage("workspace-mount");
 
-            // Give the complex workspace DOM, shadows and text 260ms plus a frame to rasterize.
-            mountTimer = window.setTimeout(() => {
-              rafId3 = window.requestAnimationFrame(() => {
+            // Two frames: the mounted workspace has been laid out and painted under the overlay.
+            rafId3 = window.requestAnimationFrame(() => {
+              rafId4 = window.requestAnimationFrame(() => {
                 setBootStage("ready");
 
                 // After the fade, preload the ordinary 2D pages one by one in the background.
@@ -63,7 +62,7 @@ export function useBootSequence(isInitialDataLoaded: boolean): BootStage {
                   void runSequentialPrefetch(SECONDARY_2D_PREFETCH_TASKS, 150, ac.signal);
                 }, 1500);
               });
-            }, 260);
+            });
           });
         });
       });
@@ -71,10 +70,10 @@ export function useBootSequence(isInitialDataLoaded: boolean): BootStage {
 
     return () => {
       window.clearTimeout(timer);
-      if (mountTimer) window.clearTimeout(mountTimer);
       if (rafId1) window.cancelAnimationFrame(rafId1);
       if (rafId2) window.cancelAnimationFrame(rafId2);
       if (rafId3) window.cancelAnimationFrame(rafId3);
+      if (rafId4) window.cancelAnimationFrame(rafId4);
     };
   }, [isInitialDataLoaded]);
 

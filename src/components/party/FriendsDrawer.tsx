@@ -1,3 +1,4 @@
+import { SPRING_PANEL } from "@/lib/motion";
 import React, { useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
@@ -40,7 +41,6 @@ const DRAWER_WIDTH = 288;
 const WINDOW_BAR_HEIGHT = 36;
 /** The game's friends button caps its pending-request badge here. */
 const MAX_BADGE = 5;
-const SPRING = { type: "spring", stiffness: 420, damping: 40 } as const;
 
 const isOnline = (status: PresenceStatus): boolean => status !== "OFFLINE";
 
@@ -144,7 +144,7 @@ export const FriendsDrawer: React.FC<FriendsDrawerProps> = ({
       <motion.aside
         initial={false}
         animate={{ x: open ? 0 : DRAWER_WIDTH }}
-        transition={SPRING}
+        transition={SPRING_PANEL}
         style={{ width: DRAWER_WIDTH, top: WINDOW_BAR_HEIGHT }}
         className="fixed bottom-0 right-0 z-40 flex flex-col border-l border-white/10 bg-slate-950/95 backdrop-blur-md"
         aria-hidden={!open}
@@ -335,7 +335,7 @@ export const FriendsDrawer: React.FC<FriendsDrawerProps> = ({
           initial={false}
           animate={{ x: !visible ? 80 : open ? -DRAWER_WIDTH : 0, opacity: visible ? 1 : 0 }}
           inert={!visible}
-          transition={SPRING}
+          transition={SPRING_PANEL}
           onClick={onToggle}
           aria-label={open ? t.party.hideFriends : t.party.showFriends}
           style={{ bottom: 24, pointerEvents: visible ? undefined : "none" }}

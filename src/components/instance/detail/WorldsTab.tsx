@@ -1,3 +1,4 @@
+import { DURATION } from "@/lib/motion";
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Button } from "@/components/ui/button";
@@ -78,7 +79,7 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                   initial={{ opacity: 0, x: 16 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: 16 }}
-                  transition={{ duration: 0.15 }}
+                  transition={{ duration: DURATION.base }}
                 >
                   <DatapacksPanel instanceId={instance.id} world={datapackWorld} onBack={() => setDatapackWorld(null)} />
                 </motion.div>
@@ -88,7 +89,7 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                 initial={{ opacity: 0, x: -16 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -16 }}
-                transition={{ duration: 0.15 }}
+                transition={{ duration: DURATION.base }}
                 className="space-y-4"
               >
                 <div className="flex items-center justify-between pb-2 border-b border-white/5">

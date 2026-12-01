@@ -1,3 +1,4 @@
+import { SPRING } from "@/lib/motion";
 import React, { useState, useEffect, useRef, useReducer } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -306,13 +307,6 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
     }),
   };
 
-  const tabTransition = {
-    type: "spring" as const,
-    stiffness: 450,
-    damping: 35,
-    mass: 0.8,
-  };
-
   return (
     <TooltipProvider delayDuration={200}>
       <div className="flex flex-col w-full h-full select-none overflow-hidden">
@@ -541,7 +535,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     initial="enter"
                     animate="center"
                     exit="exit"
-                    transition={tabTransition}
+                    transition={SPRING}
                     className="space-y-6"
                   >
                     {/* 第一區：自訂本機皮膚 (%APPDATA%/focusite_launcher/skins/) */}
@@ -643,7 +637,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                                   <Badge
                                     variant="outline"
                                     className={cn(
-                                      "text-[9px] py-0 px-1.5",
+                                      "text-3xs py-0 px-1.5",
                                       isSelected ? "border-brand-light text-brand-light" : "border-white/10 text-slate-400",
                                     )}
                                   >
@@ -710,7 +704,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                                 <Badge
                                   variant="outline"
                                   className={cn(
-                                    "text-[9px] py-0 px-1.5",
+                                    "text-3xs py-0 px-1.5",
                                     isSelected ? "border-brand-light text-brand-light" : "border-white/10 text-slate-400",
                                   )}
                                 >
@@ -734,7 +728,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     initial="enter"
                     animate="center"
                     exit="exit"
-                    transition={tabTransition}
+                    transition={SPRING}
                     className="space-y-6"
                   >
                     {/* 第一區：已持有官方披風 (微軟帳號授權清單，點選可裝備) */}
@@ -788,7 +782,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                             </div>
 
                             <div className="flex items-center justify-between text-3xs pt-2 border-t border-white/5">
-                              <span className="text-[9px] text-slate-400 font-mono">
+                              <span className="text-3xs text-slate-400 font-mono">
                                 UNEQUIPPED
                               </span>
                               {!previewCapeUrl && (
@@ -841,7 +835,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                                     </div>
 
                                     <div className="flex items-center justify-between text-3xs pt-2 border-t border-white/5">
-                                      <span className="text-[9px] text-brand-light font-mono font-semibold">
+                                      <span className="text-3xs text-brand-light font-mono font-semibold">
                                         OFFICIAL OWNED
                                       </span>
                                       {isSelected && (

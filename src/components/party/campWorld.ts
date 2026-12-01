@@ -34,29 +34,63 @@ import birchLeavesUrl from "@/assets/party/block/birch_leaves.png";
 import shortGrassUrl from "@/assets/party/block/short_grass.png";
 import fireflyBushUrl from "@/assets/party/block/firefly_bush.png";
 import fireflyBushGlowUrl from "@/assets/party/block/firefly_bush_emissive.png";
+import bushUrl from "@/assets/party/block/bush.png";
+import fernUrl from "@/assets/party/block/fern.png";
+import berryBushUrl from "@/assets/party/block/sweet_berry_bush_stage3.png";
+import snowUrl from "@/assets/party/block/snow.png";
+import snowySideUrl from "@/assets/party/block/grass_block_snow.png";
+import spruceLogUrl from "@/assets/party/block/spruce_log.png";
+import spruceLogTopUrl from "@/assets/party/block/spruce_log_top.png";
+import spruceLeavesUrl from "@/assets/party/block/spruce_leaves.png";
 import cushionUrl from "@/assets/party/environment/white_cushion.png";
 import fireUrl from "@/assets/party/campfire/campfire_fire.png";
 import logUrl from "@/assets/party/campfire/campfire_log.png";
 import litLogUrl from "@/assets/party/campfire/campfire_log_lit.png";
 import campfireTemplate from "@/assets/party/data/template_campfire.json";
-import { B, Voxels, generateTerrain } from "./campTerrain";
+import flowerbed1 from "@/assets/party/data/flowerbed_1.json";
+import flowerbed2 from "@/assets/party/data/flowerbed_2.json";
+import flowerbed3 from "@/assets/party/data/flowerbed_3.json";
+import flowerbed4 from "@/assets/party/data/flowerbed_4.json";
+import sunflowerTop from "@/assets/party/data/sunflower_top.json";
+import shelf0 from "@/assets/party/data/shelf_mushroom_stage0.json";
+import bambooStalk from "@/assets/party/data/bamboo1_age1.json";
+import bambooSmall from "@/assets/party/data/bamboo_small_leaves.json";
+import bambooLarge from "@/assets/party/data/bamboo_large_leaves.json";
+import lilyPadModel from "@/assets/party/data/lily_pad.json";
+import vineModel from "@/assets/party/data/vine.json";
+import cactusModel from "@/assets/party/data/cactus.json";
+import shelf1 from "@/assets/party/data/shelf_mushroom_stage1.json";
+import { B, SANDY, TERRACOTTAS, Voxels, type TerrainOptions, type VoxelData } from "./campTerrain";
+import type { TerrainRequest } from "./campTerrain.worker";
+import { chunkRows, placeSlab, type Slab, type TerrainRegion } from "./campMask";
+import type { WorldgenRequest } from "./campWorldgen.worker";
+import { pickCampSite } from "./campSites";
+import { biomesFor, CAMP_BIOMES, CARPETS, FLOWERS, isSnowy, TALL_PLANTS, type CampBiome, type CampBiomeId } from "./campBiomes";
+import { campCategory, isFireflySeason } from "./campSeason";
+import { readCampClimate } from "./useCampEnvironment";
 import type { Rgb } from "./lightmap";
 
 /** World units are texture pixels: one block is 16 units, a player is 32 tall. */
 export const BLOCK = 16;
 /** Layer index of the campfire in camp.nbt; the top of the layer below is the ground (world y = 0). */
 const GROUND_LAYER = 2;
-/** Birch forest grass colour, matching the vanilla biome tint of the grass textures. */
-const GRASS_TINT = 0x88bb67;
-/** FoliageColor.FOLIAGE_BIRCH. */
+/** FoliageColor.FOLIAGE_BIRCH and FOLIAGE_EVERGREEN. */
 const BIRCH_FOLIAGE = 0x80a755;
-/** birch_forest water_color. */
-const WATER_TINT = 0x3f76e4;
+const SPRUCE_FOLIAGE = 0x619961;
+/** The rest of the block textures, by block name. */
+const BLOCK_URLS = import.meta.glob("../../assets/party/block/*.png", { eager: true, import: "default" }) as Record<string, string>;
+const blockUrl = (name: string): string => BLOCK_URLS[`../../assets/party/block/${name}.png`];
+/** Flowerbed models: a pink_petals or wildflowers block with flower_amount n shows the first n. */
+const FLOWERBED = [flowerbed1, flowerbed2, flowerbed3, flowerbed4];
+/** Flower stems are drawn this close to the island's centre only (blocks): further off they are too small to see. */
+const STEM_RANGE = 40;
 /** Terrain reaches this many blocks past the island on every side (past the render-distance fog). */
 const PAD = 112;
-/** World block y of grid layer 0, and the grid height in blocks. */
+/** World block y of grid layer 0, and the grid height in blocks. Camp sites keep their terrain below the top. */
 const Y0 = -16;
-const HEIGHT = 40;
+const HEIGHT = 48;
+/** Overworld sea_level: the first layer above the sea. */
+const SEA_LEVEL = 63;
 
 /* ---------- NBT ---------- */
 
@@ -163,13 +197,13 @@ const pixelated = <T extends Texture>(tex: T): T => {
 const loadTexture = async (url: string): Promise<Texture> => pixelated(await loader.loadAsync(url));
 
 /** Grass side = base side texture + the overlay tinted with the grass colour, like the vanilla block model. */
-const compositeGrassSide = (base: Texture, overlay: Texture): CanvasTexture => {
+const compositeGrassSide = (base: Texture, overlay: Texture, tint: number): CanvasTexture => {
   const layer = document.createElement("canvas");
   layer.width = layer.height = BLOCK;
   const lg = layer.getContext("2d")!;
   lg.drawImage(overlay.image as CanvasImageSource, 0, 0);
   lg.globalCompositeOperation = "multiply";
-  lg.fillStyle = `#${GRASS_TINT.toString(16)}`;
+  lg.fillStyle = `#${tint.toString(16).padStart(6, "0")}`;
   lg.fillRect(0, 0, BLOCK, BLOCK);
   lg.globalCompositeOperation = "destination-in";
   lg.drawImage(overlay.image as CanvasImageSource, 0, 0);
@@ -383,6 +417,10 @@ const interpolatedStrip = (strip: Texture, frames: number, frameTime: number) =>
 
 export interface CampWorld {
   group: Group;
+  /** Biome of the chosen site. */
+  biome: CampBiomeId;
+  /** Leaf colour of the site's oaks. */
+  oakFoliage: Rgb;
   /** Player positions (one per cushion), ordered left to right on screen: index 0 is the host's. */
   slots: Vector3[];
   /** Half the island's width; actors spawn just outside it. */
@@ -397,11 +435,11 @@ export interface CampWorld {
   cushions: Array<{ position: Vector3; light: { value: Color }; mesh: Mesh }>;
   /**
    * ClientLevel.animateTick: 667 random blocks within 16 and 667 within 32 of `center` (triangular spread per axis),
-   * handing each campfire, leaf block and firefly bush to `visit` with its min corner (world units), light and the block below.
+   * handing each campfire, leaf block that drops leaves and firefly bush to `visit` with its min corner (world units), light and the block below.
    */
   animateTick: (center: Vector3, visit: (id: number, x: number, y: number, z: number, block: number, sky: number, below: number) => void) => void;
-  /** Advances the texture animations. */
-  update: (timeSeconds: number) => void;
+  /** Advances the texture animations and opens the eyeblossoms at night. */
+  update: (timeSeconds: number, eyeblossomOpen: boolean) => void;
   textures: Texture[];
 }
 
@@ -418,8 +456,67 @@ const CUSHION_UV: Record<string, [number, number, number, number]> = {
   south: [48, 16, 64, 20],
 };
 
-/** `flatDir`: horizontal direction from the island towards the camera (see TerrainOptions.flatDir). */
-export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): Promise<CampWorld> => {
+/** Runs buildTerrain off the main thread. Takes over `island`'s block array, leaving it unusable. */
+const buildInWorker = (island: Voxels, options: TerrainOptions): Promise<Voxels> =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./campTerrain.worker.ts", import.meta.url), { type: "module" });
+    const { W, H, D, ids } = island;
+    worker.onmessage = ({ data }: MessageEvent<VoxelData>) => {
+      worker.terminate();
+      resolve(new Voxels(W, H, D, data));
+    };
+    worker.onerror = (e) => {
+      worker.terminate();
+      reject(new Error(`campWorld: terrain worker failed: ${e.message}`));
+    };
+    const request: TerrainRequest = { size: [W, H, D], ids, options };
+    worker.postMessage(request, [ids.buffer, options.terrain.buffer]);
+  });
+
+/** Generates the vanilla terrain shape, one chunk row at a time across a pool of workers. */
+const generateMask = (region: TerrainRegion, onProgress: (fraction: number) => void): Promise<Uint8Array> =>
+  new Promise((resolve, reject) => {
+    const [W, H, D] = region.size;
+    const mask = new Uint8Array(W * H * D);
+    const rows = chunkRows(region);
+    const total = rows.length;
+    let done = 0;
+    const count = Math.min(total, 8, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+    const workers = Array.from({ length: count }, () => new Worker(new URL("./campWorldgen.worker.ts", import.meta.url), { type: "module" }));
+    const stop = () => workers.forEach((w) => w.terminate());
+    for (const worker of workers) {
+      const send = (request: WorldgenRequest) => worker.postMessage(request);
+      const next = () => {
+        const chunkZ = rows.pop();
+        if (chunkZ !== undefined) send({ chunkZ });
+      };
+      worker.onmessage = ({ data }: MessageEvent<Slab>) => {
+        placeSlab(mask, region.size, data);
+        onProgress(++done / total);
+        if (done < total) return next();
+        stop();
+        resolve(mask);
+      };
+      worker.onerror = (e) => {
+        stop();
+        reject(new Error(`campWorld: worldgen worker failed: ${e.message}`));
+      };
+      send({ region });
+      next();
+    }
+  });
+
+/** Today, or in dev builds the date in localStorage `focusite_camp_dev_date` (e.g. "2027-05-01"), to preview seasons. */
+const campDate = (): Date => {
+  const override = import.meta.env.DEV ? new Date(localStorage.getItem("focusite_camp_dev_date") ?? "") : null;
+  return override && !Number.isNaN(override.getTime()) ? override : new Date();
+};
+
+/**
+ * `flatDir`: horizontal direction from the island towards the camera (see TerrainOptions.flatDir).
+ * `onTerrain`: fraction of the terrain generated so far.
+ */
+export const loadCampWorld = async (u: McUniforms, flatDir: [number, number], onTerrain: (fraction: number) => void = () => {}): Promise<CampWorld> => {
   const structure = await loadStructure();
   const [sx, , sz] = structure.size;
   const offX = (sx * BLOCK) / 2;
@@ -432,11 +529,37 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
   };
 
   const [dirt, grassTop, grassSideBase, grassOverlay, pathTop, pathSide, sand, stone, water, log, logTop, leaves, shortGrass, campLog, litStrip, fire,
-    fireflyBush, fireflyGlow, cushionTex] = await Promise.all(
+    fireflyBush, fireflyGlow, bush, cushionTex, fern, berryBush, snow, snowySide, spruceLog, spruceLogTop, spruceLeaves] = await Promise.all(
     [dirtUrl, grassTopUrl, grassSideUrl, grassSideOverlayUrl, dirtPathTopUrl, dirtPathSideUrl, sandUrl, stoneUrl, waterUrl,
-      birchLogUrl, birchLogTopUrl, birchLeavesUrl, shortGrassUrl, logUrl, litLogUrl, fireUrl, fireflyBushUrl, fireflyBushGlowUrl, cushionUrl].map(tex),
+      birchLogUrl, birchLogTopUrl, birchLeavesUrl, shortGrassUrl, logUrl, litLogUrl, fireUrl, fireflyBushUrl, fireflyBushGlowUrl, bushUrl, cushionUrl,
+      fernUrl, berryBushUrl, snowUrl, snowySideUrl, spruceLogUrl, spruceLogTopUrl, spruceLeavesUrl].map(tex),
   );
-  const grassSide = compositeGrassSide(grassSideBase, grassOverlay);
+  const today = campDate();
+  const climate = readCampClimate();
+  const site = pickCampSite(biomesFor(campCategory(today, climate)));
+  const biome: CampBiome = CAMP_BIOMES[site.biome];
+  const foliage = biome.foliage ?? BIRCH_FOLIAGE;
+  // The trees' and flowers' textures, by block name.
+  const flora: Record<string, Texture> = Object.fromEntries(
+    await Promise.all(
+      [
+        "oak_log", "oak_log_top", "oak_leaves", "cherry_log", "cherry_log_top", "cherry_leaves", ...FLOWERS,
+        ...TALL_PLANTS.flatMap((n) => [`${n}_bottom`, `${n}_top`]),
+        ...CARPETS.filter((n) => n !== "leaf_litter").flatMap((n) => [n, `${n}_stem`]),
+        "sunflower_front", "sunflower_back", "dark_oak_log", "dark_oak_log_top", "dark_oak_leaves", "poplar_log", "poplar_log_top",
+        "orange_poplar_leaves", "red_poplar_leaves", "yellow_poplar_leaves", "podzol_top", "podzol_side", "coarse_dirt",
+        "brown_mushroom", "red_mushroom", "red_shrub", "leaf_litter", "shelf_mushroom_stage0", "shelf_mushroom_stage1",
+        "pale_oak_log", "pale_oak_log_top", "pale_oak_leaves", "pale_moss_block", "pale_moss_carpet", "pale_hanging_moss",
+        "pale_hanging_moss_tip", "closed_eyeblossom", "open_eyeblossom", "open_eyeblossom_emissive", "jungle_log",
+        "jungle_log_top", "jungle_leaves", "mangrove_log", "mangrove_log_top", "mangrove_leaves", "mangrove_roots_side",
+        "mangrove_roots_top", "mud", "packed_mud", "bamboo_stalk", "bamboo_small_leaves", "bamboo_large_leaves", "melon_side",
+        "melon_top", "lily_pad", "blue_orchid", "vine", "acacia_log", "acacia_log_top", "acacia_leaves", "sandstone",
+        "sandstone_top", "sandstone_bottom", "red_sand", "red_sandstone", "red_sandstone_top", "red_sandstone_bottom",
+        ...TERRACOTTAS, "cactus_side", "cactus_top", "cactus_bottom", "dead_bush", "short_dry_grass", "tall_dry_grass",
+      ].map(async (name) => [name, await tex(blockUrl(name))] as const),
+    ),
+  );
+  const grassSide = compositeGrassSide(grassSideBase, grassOverlay, biome.grass);
   const litLog = interpolatedStrip(litStrip, 4, 1);
   textures.push(grassSide, litLog.tex);
   // Frame times from the .mcmeta files (ticks / 20).
@@ -450,35 +573,37 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
   /* --- voxels: the island from camp.nbt plus generated terrain around it --- */
   const W = sx + 2 * PAD;
   const D = sz + 2 * PAD;
-  const v = new Voxels(W, HEIGHT, D);
+  const island = new Voxels(W, HEIGHT, D);
   const gy = (worldBlockY: number) => worldBlockY - Y0;
   let fireCell: [number, number, number] | null = null;
   const skipped = new Set<string>();
-  const ids: Record<string, number> = { "minecraft:grass_block": B.GRASS, "minecraft:dirt": B.DIRT, "minecraft:dirt_path": B.PATH };
+  const sandy = biome.sand && SANDY[biome.sand];
+  const ids: Record<string, number> = sandy ? { "minecraft:grass_block": sandy.top, "minecraft:dirt": sandy.under, "minecraft:dirt_path": sandy.path } : {
+    "minecraft:grass_block": isSnowy(biome) ? B.SNOWY_GRASS : biome.podzol ? B.PODZOL : biome.paleMoss ? B.PALE_MOSS : biome.mud ? B.MUD : B.GRASS,
+    "minecraft:dirt": biome.mud ? B.MUD : B.DIRT,
+    "minecraft:dirt_path": biome.podzol ? B.COARSE_DIRT : biome.mud ? B.PACKED_MUD : B.PATH,
+  };
   for (const { pos, state } of structure.blocks) {
     const id = structure.palette[state].id;
     const cell: [number, number, number] = [pos[0] + PAD, gy(pos[1] - GROUND_LAYER), pos[2] + PAD];
     if (id === "minecraft:air") continue;
     if (id === "minecraft:campfire") {
       fireCell = cell;
-      v.set(...cell, B.CAMPFIRE);
-    } else if (ids[id] !== undefined) v.set(...cell, ids[id]);
+      island.set(...cell, B.CAMPFIRE);
+    } else if (ids[id] !== undefined) island.set(...cell, ids[id]);
     else skipped.add(id);
   }
   if (skipped.size) console.warn("campWorld: skipped unsupported blocks", [...skipped]);
-  generateTerrain(v, { x0: PAD, x1: PAD + sx, z0: PAD, z1: PAD + sz, groundY: gy(0), seaY: gy(-3), flatDir });
-  const lightSources: Array<[number, number, number, number]> = fireCell ? [[...fireCell, 15]] : [];
-  for (let y = 0; y < HEIGHT; y++) {
-    for (let z = 0; z < D; z++) {
-      for (let x = 0; x < W; x++) if (v.get(x, y, z) === B.FIREFLY_BUSH) lightSources.push([x, y, z, 2]);
-    }
-  }
-  v.computeLight(lightSources);
+  // The island's ground (grid layer gy(0)) sits at the site's ground level in the generated world.
+  const origin: [number, number, number] = [site.x - PAD, site.groundY - gy(0), site.z - PAD];
+  const terrain = await generateMask({ seed: site.seed, origin, size: [W, HEIGHT, D] }, onTerrain);
+  const fireflies = isFireflySeason(today, climate.lat);
+  const v = await buildInWorker(island, { x0: PAD, x1: PAD + sx, z0: PAD, z1: PAD + sz, groundY: gy(0), seaY: SEA_LEVEL - origin[1], flatDir, biome: site.biome, fireflies, terrain });
 
   /* --- meshing --- */
   const toWorld = (gx: number, gyy: number, gz: number) => [(gx - PAD) * BLOCK - offX, (gyy + Y0) * BLOCK, (gz - PAD) * BLOCK - offZ];
   const kinds: Record<string, { map: Texture; tint?: number; cutout?: boolean; translucent?: boolean; doubleSided?: boolean }> = {
-    grassTop: { map: grassTop, tint: GRASS_TINT },
+    grassTop: { map: grassTop, tint: biome.grass },
     grassSide: { map: grassSide },
     dirt: { map: dirt },
     pathTop: { map: pathTop },
@@ -488,13 +613,116 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
     log: { map: log },
     logTop: { map: logTop },
     leaves: { map: leaves, tint: BIRCH_FOLIAGE, cutout: true },
-    water: { map: water, tint: WATER_TINT, translucent: true },
-    shortGrass: { map: shortGrass, tint: GRASS_TINT, cutout: true, doubleSided: true },
+    water: { map: water, tint: biome.water, translucent: true },
+    shortGrass: { map: shortGrass, tint: biome.grass, cutout: true, doubleSided: true },
+    bush: { map: bush, tint: biome.grass, cutout: true, doubleSided: true },
     fireflyBush: { map: fireflyBush, cutout: true, doubleSided: true },
     fireflyGlow: { map: fireflyGlow, cutout: true, doubleSided: true },
+    snowySide: { map: snowySide },
+    snow: { map: snow },
+    spruceLog: { map: spruceLog },
+    spruceLogTop: { map: spruceLogTop },
+    spruceLeaves: { map: spruceLeaves, tint: SPRUCE_FOLIAGE, cutout: true },
+    fern: { map: fern, tint: biome.grass, cutout: true, doubleSided: true },
+    berryBush: { map: berryBush, cutout: true, doubleSided: true },
+    oak_log: { map: flora.oak_log },
+    oak_log_top: { map: flora.oak_log_top },
+    oak_leaves: { map: flora.oak_leaves, tint: foliage, cutout: true },
+    cherry_log: { map: flora.cherry_log },
+    cherry_log_top: { map: flora.cherry_log_top },
+    cherry_leaves: { map: flora.cherry_leaves, cutout: true },
   };
+  for (const name of FLOWERS) kinds[name] = { map: flora[name], cutout: true, doubleSided: true };
+  for (const name of TALL_PLANTS) {
+    for (const half of [`${name}_bottom`, `${name}_top`]) {
+      const grassy = name === "tall_grass" || name === "large_fern";
+      kinds[half] = { map: flora[half], tint: grassy ? biome.grass : undefined, cutout: true, doubleSided: true };
+    }
+  }
+  // The sunflower's head is a model with its own faces for both sides.
+  kinds.sunflower_top.doubleSided = false;
+  kinds.sunflower_front = { map: flora.sunflower_front, cutout: true };
+  kinds.sunflower_back = { map: flora.sunflower_back, cutout: true };
+  const sunflowerFaces: Record<string, string> = { "#cross": "sunflower_top", "#front": "sunflower_front", "#back": "sunflower_back" };
+  for (const name of CARPETS) {
+    if (name === "leaf_litter") {
+      kinds[name] = { map: flora[name], tint: biome.dryFoliage, cutout: true };
+      continue;
+    }
+    kinds[name] = { map: flora[name], cutout: true };
+    kinds[`${name}_stem`] = { map: flora[`${name}_stem`], tint: biome.grass, cutout: true };
+  }
+  for (const name of ["dark_oak_log", "dark_oak_log_top", "poplar_log", "poplar_log_top", "podzol_top", "podzol_side", "coarse_dirt"]) {
+    kinds[name] = { map: flora[name] };
+  }
+  kinds.dark_oak_leaves = { map: flora.dark_oak_leaves, tint: foliage, cutout: true };
+  for (const name of ["orange_poplar_leaves", "red_poplar_leaves", "yellow_poplar_leaves"]) kinds[name] = { map: flora[name], cutout: true };
+  for (const name of ["brown_mushroom", "red_mushroom", "red_shrub"]) kinds[name] = { map: flora[name], cutout: true, doubleSided: true };
+  for (const name of ["shelf_mushroom_stage0", "shelf_mushroom_stage1"]) kinds[name] = { map: flora[name], cutout: true };
+  for (const name of ["pale_oak_log", "pale_oak_log_top", "pale_moss_block", "pale_moss_carpet"]) kinds[name] = { map: flora[name] };
+  kinds.pale_oak_leaves = { map: flora.pale_oak_leaves, cutout: true };
+  for (const name of ["pale_hanging_moss", "pale_hanging_moss_tip", "closed_eyeblossom", "open_eyeblossom", "open_eyeblossom_emissive"]) {
+    kinds[name] = { map: flora[name], cutout: true, doubleSided: true };
+  }
+  for (const name of [
+    "jungle_log", "jungle_log_top", "mangrove_log", "mangrove_log_top", "mud", "packed_mud", "bamboo_stalk", "melon_side", "melon_top",
+  ]) {
+    kinds[name] = { map: flora[name] };
+  }
+  for (const name of ["jungle_leaves", "mangrove_leaves"]) kinds[name] = { map: flora[name], tint: foliage, cutout: true };
+  for (const name of ["mangrove_roots_side", "mangrove_roots_top", "bamboo_small_leaves", "bamboo_large_leaves"]) {
+    kinds[name] = { map: flora[name], cutout: true };
+  }
+  kinds.vine = { map: flora.vine, tint: foliage, cutout: true };
+  // BlockColors: lily pads in the world are always this green.
+  kinds.lily_pad = { map: flora.lily_pad, tint: 0x208030, cutout: true };
+  kinds.blue_orchid = { map: flora.blue_orchid, cutout: true, doubleSided: true };
+  for (const name of [
+    "acacia_log", "acacia_log_top", "sandstone", "sandstone_top", "sandstone_bottom", "red_sand", "red_sandstone",
+    "red_sandstone_top", "red_sandstone_bottom", ...TERRACOTTAS,
+  ]) {
+    kinds[name] = { map: flora[name] };
+  }
+  kinds.acacia_leaves = { map: flora.acacia_leaves, tint: foliage, cutout: true };
+  for (const name of ["cactus_side", "cactus_top", "cactus_bottom"]) kinds[name] = { map: flora[name], cutout: true };
+  for (const name of ["dead_bush", "short_dry_grass", "tall_dry_grass"]) kinds[name] = { map: flora[name], cutout: true, doubleSided: true };
+  /** Blocks drawn as two crossed planes, tinted like their kind. */
+  const crossed: Record<number, string> = { [B.SHORT_GRASS]: "shortGrass", [B.BUSH]: "bush", [B.FERN]: "fern", [B.BERRY_BUSH]: "berryBush" };
+  FLOWERS.forEach((name, i) => (crossed[B.FLOWER0 + i] = name));
+  TALL_PLANTS.forEach((name, i) => {
+    crossed[B.TALL0 + 2 * i] = `${name}_bottom`;
+    crossed[B.TALL0 + 2 * i + 1] = `${name}_top`;
+  });
+  crossed[B.BROWN_MUSHROOM] = "brown_mushroom";
+  crossed[B.RED_MUSHROOM] = "red_mushroom";
+  crossed[B.RED_SHRUB] = "red_shrub";
+  crossed[B.HANGING_MOSS] = "pale_hanging_moss";
+  crossed[B.HANGING_MOSS_TIP] = "pale_hanging_moss_tip";
+  crossed[B.BLUE_ORCHID] = "blue_orchid";
+  crossed[B.DEAD_BUSH] = "dead_bush";
+  crossed[B.SHORT_DRY_GRASS] = "short_dry_grass";
+  crossed[B.TALL_DRY_GRASS] = "tall_dry_grass";
+  const tintOf = (key: string): Rgb => (kinds[key].tint !== undefined ? rgb(kinds[key].tint!) : WHITE);
+  /** A sandstone's own top and bottom, or its side. */
+  const stoneFace = (name: string, face: Face) => (face === "up" ? `${name}_top` : face === "down" ? `${name}_bottom` : name);
   const textureFor = (id: number, face: Face): string => {
+    const terracotta = TERRACOTTAS[id - B.TERRACOTTA0];
+    if (terracotta) return terracotta;
     switch (id) {
+      case B.ACACIA_LOG:
+        return face === "up" || face === "down" ? "acacia_log_top" : "acacia_log";
+      case B.ACACIA_LEAVES:
+        return "acacia_leaves";
+      case B.SANDSTONE:
+        return stoneFace("sandstone", face);
+      case B.RED_SAND:
+        return "red_sand";
+      case B.RED_SANDSTONE:
+        return stoneFace("red_sandstone", face);
+      case B.SMOOTH_SANDSTONE:
+        return "sandstone_top";
+      case B.SMOOTH_RED_SANDSTONE:
+        return "red_sandstone_top";
       case B.GRASS:
         return face === "up" ? "grassTop" : face === "down" ? "dirt" : "grassSide";
       case B.PATH:
@@ -509,6 +737,62 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
         return "leaves";
       case B.WATER:
         return "water";
+      case B.SNOWY_GRASS:
+        return face === "up" ? "grassTop" : face === "down" ? "dirt" : "snowySide";
+      case B.SNOW:
+        return "snow";
+      case B.SPRUCE_LOG:
+        return face === "up" || face === "down" ? "spruceLogTop" : "spruceLog";
+      case B.SPRUCE_LEAVES:
+        return "spruceLeaves";
+      case B.OAK_LOG:
+        return face === "up" || face === "down" ? "oak_log_top" : "oak_log";
+      case B.OAK_LEAVES:
+        return "oak_leaves";
+      case B.CHERRY_LOG:
+        return face === "up" || face === "down" ? "cherry_log_top" : "cherry_log";
+      case B.CHERRY_LEAVES:
+        return "cherry_leaves";
+      case B.DARK_OAK_LOG:
+        return face === "up" || face === "down" ? "dark_oak_log_top" : "dark_oak_log";
+      case B.DARK_OAK_LEAVES:
+        return "dark_oak_leaves";
+      case B.POPLAR_LOG:
+        return face === "up" || face === "down" ? "poplar_log_top" : "poplar_log";
+      case B.ORANGE_LEAVES:
+        return "orange_poplar_leaves";
+      case B.RED_LEAVES:
+        return "red_poplar_leaves";
+      case B.YELLOW_LEAVES:
+        return "yellow_poplar_leaves";
+      case B.PODZOL:
+        return face === "up" ? "podzol_top" : face === "down" ? "dirt" : "podzol_side";
+      case B.COARSE_DIRT:
+        return "coarse_dirt";
+      case B.PALE_OAK_LOG:
+        return face === "up" || face === "down" ? "pale_oak_log_top" : "pale_oak_log";
+      case B.PALE_OAK_LEAVES:
+        return "pale_oak_leaves";
+      case B.PALE_MOSS:
+        return "pale_moss_block";
+      case B.MOSS_CARPET:
+        return "pale_moss_carpet";
+      case B.JUNGLE_LOG:
+        return face === "up" || face === "down" ? "jungle_log_top" : "jungle_log";
+      case B.JUNGLE_LEAVES:
+        return "jungle_leaves";
+      case B.MANGROVE_LOG:
+        return face === "up" || face === "down" ? "mangrove_log_top" : "mangrove_log";
+      case B.MANGROVE_LEAVES:
+        return "mangrove_leaves";
+      case B.MANGROVE_ROOTS:
+        return face === "up" || face === "down" ? "mangrove_roots_top" : "mangrove_roots_side";
+      case B.MUD:
+        return "mud";
+      case B.PACKED_MUD:
+        return "packed_mud";
+      case B.MELON:
+        return face === "up" || face === "down" ? "melon_top" : "melon_side";
       default:
         return "dirt";
     }
@@ -543,6 +827,40 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
     return { ao: ao / 4, light: [block / 4, sky / 4] };
   };
 
+  /**
+   * Adds a block model's faces at `origin`, turned `turn` quarter turns about the block's vertical axis. `target` gives
+   * the bucket and colour for a texture reference such as "#fire", or null to leave the face out.
+   */
+  const addModel = (
+    model: { elements: unknown },
+    origin: number[],
+    turn: number,
+    light: number[],
+    target: (texture: string, shade: number) => [Bucket, Rgb] | null,
+  ) => {
+    for (const el of model.elements as ModelElement[]) {
+      for (const [face, def] of Object.entries(el.faces)) {
+        const found = target(def.texture, SHADE[(el.shade_direction_override ?? face) as Face]);
+        if (!found) continue;
+        const [into, c] = found;
+        const [u1, v1, u2, v2] = def.uv;
+        const uvCorners = [[u1, v1], [u1, v2], [u2, v2], [u2, v1]];
+        const shift = ((def.rotation ?? 0) / 90) % 4;
+        const corners = faceCorners(face, el.from, el.to).map((corner) => {
+          let p = el.rotation ? rotateAxis(corner, el.rotation.axis, el.rotation.angle, el.rotation.origin, !!el.rotation.rescale) : corner;
+          // Blockstate "y" rotation: clockwise seen from above.
+          for (let i = 0; i < turn; i++) p = [16 - p[2], p[1], p[0]];
+          return [origin[0] + p[0], origin[1] + p[1], origin[2] + p[2]];
+        });
+        const uvs = [0, 1, 2, 3].map((i) => {
+          const [uu, vv] = uvCorners[(i + shift) % 4];
+          return [uu / BLOCK, 1 - vv / BLOCK];
+        });
+        into.quad(corners, uvs, [c, c, c, c], [light, light, light, light]);
+      }
+    }
+  };
+
   const fullUv = (top: number) => [[0, top], [0, 0], [1, 0], [1, top]];
   /** block/cross: two diagonal planes, "shade": false. */
   const cross = (key: string, origin: number[], color: Rgb, light: number[]) => {
@@ -553,14 +871,61 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
       bucket(key).quad(corners, fullUv(1), [color, color, color, color], [light, light, light, light]);
     }
   };
+  /** A block model whose faces all take one texture. */
+  const place = (model: { elements: unknown }, key: string, origin: number[], turn: number, light: number[]) =>
+    addModel(model, origin, turn, light, (_, shade) => [bucket(key), scale(tintOf(key), shade)]);
   for (let y = 0; y < HEIGHT; y++) {
     for (let z = 0; z < D; z++) {
       for (let x = 0; x < W; x++) {
         const id = v.get(x, y, z);
         if (id === B.AIR || id === B.CAMPFIRE) continue;
         const origin = toWorld(x, y, z);
-        if (id === B.SHORT_GRASS) {
-          cross("shortGrass", origin, rgb(GRASS_TINT), v.light(x, y, z));
+        if (id === B.TALL0 + 2 * TALL_PLANTS.indexOf("sunflower") + 1) {
+          // Turned from the game's east to the west, where the camera is.
+          addModel(sunflowerTop, origin, 2, v.light(x, y, z), (texture, shade) => [bucket(sunflowerFaces[texture]), scale(WHITE, shade)]);
+          continue;
+        }
+        const turn = id - B.SHELF0;
+        if (turn >= 0 && turn < 4) {
+          const stage = (x + z) & 1;
+          addModel(stage ? shelf1 : shelf0, origin, turn, v.light(x, y, z), (_, shade) => [
+            bucket(`shelf_mushroom_stage${stage}`),
+            scale(WHITE, shade),
+          ]);
+          continue;
+        }
+        const vine = id - B.VINE0;
+        if (vine >= 0 && vine < 4) {
+          place(vineModel, "vine", origin, vine, v.light(x, y, z));
+          continue;
+        }
+        if (id === B.CACTUS) {
+          addModel(cactusModel, origin, 0, v.light(x, y, z), (texture, shade) => {
+            // The ends are hidden where the cactus goes on.
+            if ((texture === "#top" && v.get(x, y + 1, z) === B.CACTUS) || (texture === "#bottom" && v.get(x, y - 1, z) !== B.AIR)) return null;
+            return [bucket(`cactus_${texture.slice(1)}`), scale(WHITE, shade)];
+          });
+          continue;
+        }
+        if (id === B.LILY_PAD) {
+          place(lilyPadModel, "lily_pad", origin, (x * 31 + z * 17) & 3, v.light(x, y, z));
+          continue;
+        }
+        if (id === B.BAMBOO || id === B.BAMBOO_SMALL || id === B.BAMBOO_LARGE) {
+          place(bambooStalk, "bamboo_stalk", origin, 0, v.light(x, y, z));
+          if (id === B.BAMBOO_SMALL) place(bambooSmall, "bamboo_small_leaves", origin, 0, v.light(x, y, z));
+          if (id === B.BAMBOO_LARGE) place(bambooLarge, "bamboo_large_leaves", origin, 0, v.light(x, y, z));
+          continue;
+        }
+        if (crossed[id]) {
+          cross(crossed[id], origin, tintOf(crossed[id]), v.light(x, y, z));
+          continue;
+        }
+        if (id === B.EYEBLOSSOM) {
+          // Both states are meshed; update() shows the one for the time of day.
+          cross("closed_eyeblossom", origin, WHITE, v.light(x, y, z));
+          cross("open_eyeblossom", origin, WHITE, v.light(x, y, z));
+          cross("open_eyeblossom_emissive", origin, WHITE, [15, 15]);
           continue;
         }
         if (id === B.FIREFLY_BUSH) {
@@ -569,18 +934,35 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
           cross("fireflyGlow", origin, WHITE, [15, 15]);
           continue;
         }
-        const top = id === B.PATH ? 15 : id === B.WATER && v.get(x, y + 1, z) !== B.WATER ? (16 * 8) / 9 : 16;
+        const carpet = CARPETS[id - B.CARPET0];
+        if (carpet) {
+          // flower_amount (1..4) and facing, scattered by position.
+          const roll = Math.imul(x * 31 + z, 0x9e3779b1) >>> 0;
+          const near = Math.hypot(x - W / 2, z - D / 2) < STEM_RANGE;
+          for (let i = 0; i <= roll >>> 30; i++) {
+            addModel(FLOWERBED[i], origin, (roll >>> 28) & 3, v.light(x, y, z), (texture, shade) => {
+              const stem = texture === "#stem";
+              // Leaf litter shares the flowerbed's quarters but has no stems.
+              if (stem && (!near || carpet === "leaf_litter")) return null;
+              const key = stem ? `${carpet}_stem` : carpet;
+              return [bucket(key), scale(tintOf(key), shade)];
+            });
+          }
+          continue;
+        }
+        const top = id === B.PATH ? 15 : id === B.SNOW ? 2 : id === B.MOSS_CARPET ? 1 : id === B.WATER && v.get(x, y + 1, z) !== B.WATER ? (16 * 8) / 9 : 16;
         for (const face of FACES) {
           const n = NORMAL[face];
           const nb = v.get(x + n[0], y + n[1], z + n[2]);
           let visible: boolean;
           if (id === B.WATER) visible = nb !== B.WATER && !Voxels.opaque(nb);
-          else if (id === B.LEAVES) visible = !Voxels.opaque(nb);
+          else if (Voxels.leaves(id)) visible = !Voxels.opaque(nb);
           else if (face === "up" && top < 16) visible = true;
+          else if (id === B.SNOW && nb === B.SNOW) visible = false;
           else visible = !Voxels.occludes(nb, face);
           if (!visible) continue;
           const key = textureFor(id, face);
-          const tint = kinds[key].tint !== undefined ? rgb(kinds[key].tint!) : WHITE;
+          const tint = tintOf(key);
           const local = faceCorners(face, [0, 0, 0], [16, top, 16]);
           const corners = local.map((p) => [origin[0] + p[0], origin[1] + p[1], origin[2] + p[2]]);
           const sideTop = face === "up" || face === "down" ? 1 : top / 16;
@@ -605,9 +987,12 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
   }
 
   const group = new Group();
+  const eyes: Array<{ mesh: Mesh; open: boolean }> = [];
   for (const [key, b] of buckets) {
     const k = kinds[key];
-    group.add(new Mesh(b.geometry(), blockMaterial(u, k.map, k)));
+    const mesh = new Mesh(b.geometry(), blockMaterial(u, k.map, k));
+    if (key.includes("eyeblossom")) eyes.push({ mesh, open: key.startsWith("open") });
+    group.add(mesh);
   }
 
   /* --- campfire (vanilla block model) --- */
@@ -622,26 +1007,11 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
       "#fire": { map: fire, cutout: true },
     };
     const fireBuckets = new Map<string, Bucket>();
-    for (const el of campfireTemplate.elements as unknown as ModelElement[]) {
-      for (const [face, def] of Object.entries(el.faces)) {
-        const b = fireBuckets.get(def.texture) ?? fireBuckets.set(def.texture, new Bucket()).get(def.texture)!;
-        const [u1, v1, u2, v2] = def.uv;
-        const uvCorners = [[u1, v1], [u1, v2], [u2, v2], [u2, v1]];
-        const shift = ((def.rotation ?? 0) / 90) % 4;
-        const shade = SHADE[(el.shade_direction_override ?? face) as Face];
-        const corners = faceCorners(face, el.from, el.to).map((corner) => {
-          const p = el.rotation ? rotateAxis(corner, el.rotation.axis, el.rotation.angle, el.rotation.origin, !!el.rotation.rescale) : corner;
-          return [origin[0] + p[0], origin[1] + p[1], origin[2] + p[2]];
-        });
-        const uvs = [0, 1, 2, 3].map((i) => {
-          const [uu, vv] = uvCorners[(i + shift) % 4];
-          return [uu / BLOCK, 1 - vv / BLOCK];
-        });
-        const c = scale(WHITE, shade);
-        // The campfire sits in its own light-15 cell.
-        b.quad(corners, uvs, [c, c, c, c], [[15, sky], [15, sky], [15, sky], [15, sky]]);
-      }
-    }
+    // The campfire sits in its own light-15 cell.
+    addModel(campfireTemplate, origin, 0, [15, sky], (texture, shade) => {
+      const b = fireBuckets.get(texture) ?? fireBuckets.set(texture, new Bucket()).get(texture)!;
+      return [b, scale(WHITE, shade)];
+    });
     for (const [key, b] of fireBuckets) {
       const src = maps[key];
       group.add(new Mesh(b.geometry(), blockMaterial(u, src.map, { cutout: src.cutout })));
@@ -686,6 +1056,8 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
 
   return {
     group,
+    biome: site.biome,
+    oakFoliage: rgb(foliage),
     slots,
     halfWidth: offX,
     firePos,
@@ -699,7 +1071,7 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
           const y = cy + r(range) - r(range);
           const z = cz + r(range) - r(range);
           const id = v.get(x, y, z);
-          if (id !== B.LEAVES && id !== B.FIREFLY_BUSH && id !== B.CAMPFIRE) continue;
+          if (id !== B.FIREFLY_BUSH && id !== B.CAMPFIRE && (!Voxels.leaves(id) || id === B.SPRUCE_LEAVES)) continue;
           const o = toWorld(x, y, z);
           const [bl, sl] = v.light(x, y, z);
           visit(id, o[0], o[1], o[2], bl, sl, v.get(x, y - 1, z));
@@ -716,7 +1088,8 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number]): P
       if (x < 0 || z < 0 || x >= W || z >= D) return null;
       return (v.top(x, z) + Y0) * BLOCK;
     },
-    update: (t) => {
+    update: (t, eyeblossomOpen) => {
+      for (const e of eyes) e.mesh.visible = e.open === eyeblossomOpen;
       for (const a of animated) a.tex.offset.y = 1 - ((Math.floor(t / a.frameTime) % a.frames) + 1) / a.frames;
       litLog.update(t);
     },

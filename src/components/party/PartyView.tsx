@@ -21,7 +21,7 @@ export const PartyView: React.FC<PartyViewProps> = ({ account }) => {
   const accountId = account?.id;
   const location = useCampLocation();
   const time = useMcTime(location);
-  const { weather, cloud } = useLocalSky(location);
+  const { weather, cloud } = useLocalSky();
   const [playIntro] = useState(() => !accountId || !introPlayed.has(accountId));
 
   useEffect(() => {

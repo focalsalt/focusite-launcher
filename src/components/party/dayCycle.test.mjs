@@ -38,16 +38,42 @@ test("no location (or null) keeps the vanilla timetable on the real clock", () =
 test("with a location, sunrise, noon, sunset and midnight land on the vanilla ticks", () => {
   // Equator at the March equinox: sunrise about 06:06 UTC, solar noon 12:07, sunset about 18:12, midnight 00:07.
   const near = (date, tick, tol) => assert.ok(Math.abs(mcTimeAt(date, EQUATOR).tick - tick) < tol, `${date.toISOString()} -> ${mcTimeAt(date, EQUATOR).tick}`);
-  near(utc(2026, 3, 20, 6, 6), 23100, 120);
+  near(utc(2026, 3, 20, 6, 4), 23218, 120);
   near(utc(2026, 3, 20, 12, 7), 6000, 100);
-  near(utc(2026, 3, 20, 18, 12), 12900, 120);
+  near(utc(2026, 3, 20, 18, 11), 12782, 120);
   near(utc(2026, 3, 21, 0, 7), 18000, 100);
 });
 
 test("with a location, the sun rises when the real one does (Taipei, winter solstice)", () => {
   // Sunrise is about 06:36 and sunset about 17:10 local (UTC+8).
-  assert.ok(Math.abs(mcTimeAt(utc(2026, 12, 20, 22, 36), TAIPEI).tick - 23100) < 150);
-  assert.ok(Math.abs(mcTimeAt(utc(2026, 12, 21, 9, 10), TAIPEI).tick - 12900) < 150);
+  assert.ok(Math.abs(mcTimeAt(utc(2026, 12, 20, 22, 36), TAIPEI).tick - 23218) < 150);
+  assert.ok(Math.abs(mcTimeAt(utc(2026, 12, 21, 9, 10), TAIPEI).tick - 12782) < 150);
+});
+
+test("the rendered sun meets the horizon within 2 minutes of the published sunrise and sunset", () => {
+  // Sunrise and sunset (UTC) from the Open-Meteo archive.
+  const places = {
+    taipei: { lat: 25.03, lon: 121.56 },
+    london: { lat: 51.5, lon: -0.12 },
+    sydney: { lat: -33.87, lon: 151.21 },
+  };
+  const published = [
+    ["taipei", "2025-12-20T22:34", "2025-12-21T09:09"],
+    ["london", "2025-12-21T08:03", "2025-12-21T15:53"],
+    ["sydney", "2025-12-20T18:40", "2025-12-21T09:05"],
+    ["taipei", "2026-06-20T21:04", "2026-06-21T10:46"],
+    ["london", "2026-06-21T03:43", "2026-06-21T20:21"],
+    ["sydney", "2026-06-20T20:59", "2026-06-21T06:53"],
+  ];
+  for (const [name, rise, set] of published) {
+    for (const [iso, target] of [[rise, 23218], [set, 12782]]) {
+      // The tick must pass the horizon value somewhere inside the 4 minutes around the published time.
+      const t = Date.parse(`${iso}:00Z`);
+      const before = mcTimeAt(new Date(t - 120_000), places[name]).tick;
+      const after = mcTimeAt(new Date(t + 120_000), places[name]).tick;
+      assert.ok(before <= target && target <= after, `${name} ${iso}: ${before}..${after} misses ${target}`);
+    }
+  }
 });
 
 test("time never jumps and the day turns over exactly when the tick wraps", () => {

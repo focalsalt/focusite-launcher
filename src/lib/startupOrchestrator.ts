@@ -11,10 +11,10 @@ export interface StartupTimingInput {
 
 /**
  * Computes the remaining display duration before revealing the main workspace,
- * ensuring the startup splash screen meets the minimum presentation contract (default 400ms).
+ * ensuring the startup splash screen meets the minimum presentation contract (default 200ms).
  */
 export function computeRemainingSplashDelay(input: StartupTimingInput): number {
-  const minDuration = input.minSplashDurationMs ?? 400;
+  const minDuration = input.minSplashDurationMs ?? 200;
   const elapsed = Math.max(0, input.nowMs - input.bootStartTimeMs);
   return Math.max(0, minDuration - elapsed);
 }

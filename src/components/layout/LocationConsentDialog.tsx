@@ -18,7 +18,7 @@ export const LocationConsentDialog: React.FC<LocationConsentDialogProps> = ({ op
       <DialogContent className="max-w-md border-white/10 bg-slate-900 text-slate-100 shadow-2xl">
         <DialogHeader>
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-400">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand/30 bg-brand/10 text-brand-light">
               <MapPin className="h-5 w-5" />
             </div>
             <DialogTitle className="text-base font-semibold text-slate-100">{t.location.title}</DialogTitle>
