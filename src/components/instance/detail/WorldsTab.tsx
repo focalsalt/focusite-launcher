@@ -1,5 +1,5 @@
 import { DURATION } from "@/lib/motion";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { instanceService } from "@/services/instanceService";
@@ -46,6 +46,26 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
   const shownDeleteTarget = useLastValue(deleteTarget);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [datapackWorld, setDatapackWorld] = useState<WorldSummary | null>(null);
+  const anchor = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+
+  /** The nearest ancestor that scrolls; the page switch changes the content height under it. */
+  const scroller = () => {
+    for (let el = anchor.current?.parentElement; el; el = el.parentElement) {
+      const overflow = getComputedStyle(el).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight) return el;
+    }
+    return null;
+  };
+  const openDatapacks = (world: WorldSummary) => {
+    savedScroll.current = scroller()?.scrollTop ?? 0;
+    setDatapackWorld(world);
+  };
+  // Runs once the old page has faded out: the shorter page would otherwise clamp the scroll position mid-animation.
+  const moveScroll = () => {
+    const top = datapackWorld ? 0 : savedScroll.current;
+    requestAnimationFrame(() => scroller()?.scrollTo({ top }));
+  };
 
   const confirmDeleteWorld = async () => {
     if (!deleteTarget) return;
@@ -72,7 +92,8 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                 animate="animate"
                 exit="exit"
               >
-              <AnimatePresence mode="wait" initial={false}>
+              <div ref={anchor}>
+              <AnimatePresence mode="wait" initial={false} onExitComplete={moveScroll}>
               {datapackWorld ? (
                 <motion.div
                   key="datapacks"
@@ -172,7 +193,7 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                                 {world.folder_name} • {world.version_name}
                               </p>
                               <p className="text-2xs text-slate-400 mt-1">
-                                {t.worlds.seedLabel}<span className="font-mono text-slate-300">{world.seed}</span> • {t.worlds.playedLabel}{lastPlayedStr}
+                                {t.worlds.seedLabel}<span className="font-mono text-slate-300">{world.seed ?? "—"}</span> • {t.worlds.playedLabel}{lastPlayedStr}
                               </p>
                             </div>
                           </div>
@@ -228,7 +249,7 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => setDatapackWorld(world)}
+                                    onClick={() => openDatapacks(world)}
                                     className="h-7 px-2 text-slate-400 hover:text-white"
                                   >
                                     <Package className="w-3.5 h-3.5 mr-1" />
@@ -268,6 +289,7 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
               </motion.div>
               )}
               </AnimatePresence>
+              </div>
               </motion.div>
         {/* 重新命名世界存檔對話框 */}
         <Dialog open={!!renameWorldTarget} onOpenChange={(open) => !open && setRenameWorldTarget(null)}>

@@ -1,41 +1,52 @@
 import { useEffect, useState } from "react";
-import { instanceService, type ModFileInfo, type ModSides } from "@/services/instanceService";
+import { instanceService, type ModFileInfo, type ModSideInfo } from "@/services/instanceService";
+import { baseName, mergeModInfo } from "./modInfo";
 
-/** Enabling or disabling a mod renames it, so labels are matched without the `.disabled` suffix. */
-const baseName = (filename: string) => filename.replace(/\.disabled$/, "");
+interface State {
+  instanceId: string;
+  infos: Map<string, ModSideInfo>;
+  /** Null while the check runs; set once it ended. */
+  outcome: { failed: boolean; modrinthFailed: boolean } | null;
+}
 
 /**
- * Side of each mod of an instance, loaded after the list itself is shown. Previous labels stay
- * on screen while a changed list is checked again.
+ * Details of each mod of an instance, filled in mod by mod after the list itself is shown. Previous
+ * details stay on screen while a changed list is checked again.
  */
 export function useModSides(instanceId: string, mods: ModFileInfo[]) {
-  const [state, setState] = useState<{ instanceId: string; result: ModSides | null } | null>(null);
-  const [isChecking, setIsChecking] = useState(false);
+  const [state, setState] = useState<State | null>(null);
   const listKey = mods.map((m) => baseName(m.filename)).join("/");
 
   useEffect(() => {
     if (!listKey) return;
     let stale = false;
-    setIsChecking(true);
+    const update = (change: (s: State) => State) =>
+      setState((prev) => {
+        const base: State =
+          prev?.instanceId === instanceId ? prev : { instanceId, infos: new Map(), outcome: null };
+        return change(base);
+      });
+    update((s) => ({ ...s, outcome: null }));
     instanceService
-      .getModSides(instanceId)
-      .then((result) => !stale && setState({ instanceId, result }))
+      .getModSides(instanceId, (batch) => {
+        if (!stale) update((s) => ({ ...s, infos: mergeModInfo(s.infos, batch) }));
+      })
+      .then((result) => !stale && update((s) => ({ ...s, outcome: { failed: false, modrinthFailed: result.modrinthFailed } })))
       .catch((err) => {
         console.error("Failed to check mod sides:", err);
-        if (!stale) setState({ instanceId, result: null });
-      })
-      .finally(() => !stale && setIsChecking(false));
+        if (!stale) update((s) => ({ ...s, outcome: { failed: true, modrinthFailed: false } }));
+      });
     return () => {
       stale = true;
     };
   }, [instanceId, listKey]);
 
   const current = state?.instanceId === instanceId ? state : null;
-  const byName = new Map(current?.result?.mods.map((m) => [baseName(m.filename), m]));
   return {
-    isChecking,
-    failed: current !== null && current.result === null,
-    modrinthFailed: current?.result?.modrinthFailed ?? false,
-    get: (filename: string) => byName.get(baseName(filename)),
+    /** True until the check has ended. */
+    isChecking: listKey !== "" && current?.outcome == null,
+    failed: current?.outcome?.failed ?? false,
+    modrinthFailed: current?.outcome?.modrinthFailed ?? false,
+    get: (filename: string) => current?.infos.get(baseName(filename)),
   };
 }

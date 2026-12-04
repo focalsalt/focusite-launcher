@@ -36,6 +36,8 @@ pub struct JarInfo {
     pub version: Option<String>,
     /// The declared Minecraft constraint, verbatim (`>=1.20 <1.21`, `[1.20.1,1.21)`).
     pub mc_version: Option<String>,
+    /// Path of the icon inside the jar.
+    pub icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +82,7 @@ impl Metadata {
                     name: string(&json["name"]),
                     version: string(&json["version"]),
                     mc_version: constraint(&json["depends"]["minecraft"]),
+                    icon_path: icon_path(&json["icon"]),
                 })
             }
             Metadata::Quilt => {
@@ -91,6 +94,7 @@ impl Metadata {
                     name: string(&loader["metadata"]["name"]),
                     version: string(&loader["version"]),
                     mc_version: minecraft.and_then(|d| constraint(&d["versions"])),
+                    icon_path: icon_path(&loader["metadata"]["icon"]),
                 })
             }
             Metadata::Forge | Metadata::NeoForge => parse_mods_toml(text),
@@ -103,6 +107,7 @@ impl Metadata {
                     name: string(&first["name"]),
                     version: string(&first["version"]),
                     mc_version: string(&first["mcversion"]),
+                    icon_path: string(&first["logoFile"]),
                 })
             }
         }
@@ -113,6 +118,58 @@ impl Metadata {
 fn string(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
     (!text.is_empty() && !text.contains("${")).then(|| text.to_string())
+}
+
+/// A single path, or a map of pixel size to path (the entry closest to 64 px wins).
+fn icon_path(value: &Value) -> Option<String> {
+    if let Some(map) = value.as_object() {
+        return map
+            .iter()
+            .filter_map(|(size, path)| Some((size.parse::<i64>().ok()?, string(path)?)))
+            .min_by_key(|(size, _)| (size - 64).abs())
+            .map(|(_, path)| path);
+    }
+    string(value)
+}
+
+/// Largest icon sent to the UI; bigger files are skipped to keep IPC small.
+const MAX_ICON_BYTES: u64 = 256 * 1024;
+
+/// The icon as a `data:` URI; `None` when missing, oversized or not a PNG/JPEG/GIF/WebP.
+pub fn read_jar_icon(jar: &Path, path: &str) -> Option<String> {
+    let mut archive = ZipArchive::new(File::open(jar).ok()?).ok()?;
+    let mut entry = archive.by_name(path.trim_start_matches('/')).ok()?;
+    if entry.size() > MAX_ICON_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    (&mut entry).take(MAX_ICON_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_ICON_BYTES {
+        return None;
+    }
+    image_data_uri(&bytes)
+}
+
+fn image_data_uri(bytes: &[u8]) -> Option<String> {
+    let mime = match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [b'G', b'I', b'F', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => return None,
+    };
+    use base64::Engine;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// `pack.png` of a resource pack, shader pack or datapack, given as a `.zip` or a folder.
+pub fn read_pack_icon(pack: &Path) -> Option<String> {
+    if !pack.is_dir() {
+        return read_jar_icon(pack, "pack.png");
+    }
+    let mut bytes = Vec::new();
+    File::open(pack.join("pack.png")).ok()?.take(MAX_ICON_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_ICON_BYTES).then(|| image_data_uri(&bytes)).flatten()
 }
 
 /// One version predicate, or a list of alternatives.
@@ -140,6 +197,7 @@ fn parse_mods_toml(text: &str) -> Option<JarInfo> {
         name: string(&first["displayName"]),
         version: first["version"].as_str().map(str::to_string),
         mc_version: minecraft.and_then(|d| string(&d["versionRange"])),
+        icon_path: string(&first["logoFile"]),
     })
 }
 
@@ -232,7 +290,45 @@ mod tests {
     }
 
     fn info(name: &str, version: &str, mc: &str) -> JarInfo {
-        JarInfo { side: None, name: Some(name.into()), version: Some(version.into()), mc_version: Some(mc.into()) }
+        JarInfo {
+            side: None,
+            name: Some(name.into()),
+            version: Some(version.into()),
+            mc_version: Some(mc.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn icon_paths_and_data_uri() {
+        let fabric = r#"{"icon":{"16":"a.png","128":"b.png","64":"c.png"}}"#;
+        assert_eq!(info_of(&[("fabric.mod.json", fabric)], "Fabric").icon_path.as_deref(), Some("c.png"));
+        let fabric = r#"{"icon":"logo.png"}"#;
+        assert_eq!(info_of(&[("fabric.mod.json", fabric)], "Fabric").icon_path.as_deref(), Some("logo.png"));
+        let toml = "[[mods]]
+modId=\"c\"
+logoFile=\"l.png\"
+";
+        assert_eq!(info_of(&[("META-INF/mods.toml", toml)], "Forge").icon_path.as_deref(), Some("l.png"));
+
+        let path = std::env::temp_dir().join(format!("focusite_mod_icon_{}.jar", uuid::Uuid::new_v4()));
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("ok.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&[0x89, b'P', b'N', b'G', 1, 2]).unwrap();
+        zip.start_file("bad.png", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"not an image").unwrap();
+        zip.finish().unwrap();
+        assert!(read_jar_icon(&path, "/ok.png").unwrap().starts_with("data:image/png;base64,"));
+        assert_eq!(read_jar_icon(&path, "bad.png"), None);
+        assert_eq!(read_jar_icon(&path, "missing.png"), None);
+        assert!(read_pack_icon(&path).is_none());
+        let dir = std::env::temp_dir().join(format!("focusite_pack_icon_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(read_pack_icon(&dir).is_none());
+        std::fs::write(dir.join("pack.png"), [0x89, b'P', b'N', b'G', 1]).unwrap();
+        assert!(read_pack_icon(&dir).unwrap().starts_with("data:image/png;base64,"));
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

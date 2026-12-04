@@ -16,12 +16,23 @@ import { toUserMessage } from "@/lib/errorMessage";
 import { useI18n } from "@/i18n";
 import { splitArgs } from "@/lib/launchOptions";
 import { Tip } from "@/components/ui/tooltip";
+import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 import { cn } from "@/lib/utils";
+
+const RAM_MIN = 1024;
+const RAM_MAX = 16384;
+const RAM_TICKS = [
+  { value: RAM_MIN, label: "1024 MB" },
+  { value: 4096, label: "4096 MB" },
+  { value: 8192, label: "8192 MB" },
+  { value: RAM_MAX, label: "16384 MB" },
+];
 
 interface SettingsTabProps {
   instance: MinecraftInstance;
   maxRam: number;
-  handleRamChange: (val: number) => void | Promise<void>;
+  handleRamChange: (val: number) => void;
+  handleRamCommit: (val: number) => void | Promise<void>;
   selectedJavaPath: string;
   handleJavaChange: (path: string) => void | Promise<void>;
   systemJavas: JavaInstallationDto[];
@@ -37,6 +48,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   instance,
   maxRam,
   handleRamChange,
+  handleRamCommit,
   selectedJavaPath,
   handleJavaChange,
   systemJavas,
@@ -48,6 +60,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   ref,
 }: SettingsTabProps) => {
   const { t } = useI18n();
+  const [section, setSection] = useState<"general" | "advanced">("general");
+  const pill = useSlidingIndicator(section);
   const [javaPathInput, setJavaPathInput] = useState<string>(selectedJavaPath);
   const [customJvmArgsInput, setCustomJvmArgsInput] = useState<string>(
     instance.customJvmArgs?.join(" ") ?? ""
@@ -116,7 +130,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         customJvmArgs: parsed,
       });
       onInstanceUpdated?.(updated);
-      toast(t.instSettings.jvmUpdated, "success");
+      const kept = updated.customJvmArgs ?? [];
+      setCustomJvmArgsInput(kept.join(" "));
+      toast(parsed.length > kept.length ? t.instSettings.argsIgnored(parsed.length - kept.length) : t.instSettings.jvmUpdated, "success");
     } catch (err) {
       toast(toUserMessage(err), "error");
     }
@@ -135,6 +151,28 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       exit="exit"
       className="w-full space-y-8"
     >
+      <div className="flex items-center justify-between pb-2 border-b border-white/5">
+        <div className="relative flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
+          <SlidingIndicator box={pill.box} className="top-1 bottom-1 rounded-lg bg-brand shadow-sm shadow-brand/50" />
+          {(["general", "advanced"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              ref={pill.register(key)}
+              onClick={() => setSection(key)}
+              className={cn(
+                "relative px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors",
+                section === key ? "text-on-solid" : "text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <span className="relative z-10">{key === "general" ? t.instSettings.tabGeneral : t.instSettings.tabAdvanced}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {section === "general" ? (
+        <>
       {/* 1. Memory */}
       <section className="space-y-3">
         <SectionHeading
@@ -147,17 +185,109 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span className="text-slate-400">{t.instSettings.maxHeap}</span>
             <span className="font-mono font-bold text-brand-light">{maxRam} MB</span>
           </div>
-          <Slider value={maxRam} min={1024} max={16384} step={512} onChange={handleRamChange} />
-          <div className="flex justify-between font-mono text-3xs text-slate-400">
-            <span>1024 MB</span>
-            <span>{t.instSettings.recommended4096}</span>
-            <span>8192 MB</span>
-            <span>16384 MB</span>
+          <Slider value={maxRam} min={1024} max={16384} step={512} onChange={handleRamChange} onCommit={handleRamCommit} />
+          <div className="relative h-4 font-mono text-3xs text-slate-400">
+            {RAM_TICKS.map(({ value, label }) => (
+              <span
+                key={value}
+                className="absolute whitespace-nowrap"
+                style={{
+                  left: `calc(8px + (100% - 16px) * ${(value - RAM_MIN) / (RAM_MAX - RAM_MIN)})`,
+                  transform: value === RAM_MIN ? "none" : value === RAM_MAX ? "translateX(-100%)" : "translateX(-50%)",
+                }}
+              >
+                {value === 4096 ? t.instSettings.recommended4096 : label}
+              </span>
+            ))}
           </div>
         </div>
       </section>
 
       {divider}
+
+      {/* 3.5 Default game window size */}
+      <section className="space-y-3">
+        <SectionHeading
+          icon={<MonitorSmartphone className="h-4 w-4 text-brand-light" />}
+          title={t.instSettings.windowTitle}
+          description={t.instSettings.windowDesc}
+        />
+        <div className="flex items-center gap-2 pt-1">
+          <Input
+            type="number"
+            min={1}
+            inputMode="numeric"
+            value={winW}
+            onChange={(e) => setWinW(e.target.value)}
+            placeholder={t.instSettings.windowWidth}
+            aria-label={t.instSettings.windowWidth}
+            className="h-9 w-32 border-white/10 bg-black/30 font-mono text-xs"
+          />
+          <span className="text-xs text-slate-400">×</span>
+          <Input
+            type="number"
+            min={1}
+            inputMode="numeric"
+            value={winH}
+            onChange={(e) => setWinH(e.target.value)}
+            placeholder={t.instSettings.windowHeight}
+            aria-label={t.instSettings.windowHeight}
+            className="h-9 w-32 border-white/10 bg-black/30 font-mono text-xs"
+          />
+          <Button
+            size="sm"
+            onClick={saveWindowSize}
+            className="h-9 shrink-0 bg-brand px-4 text-xs text-on-solid hover:bg-brand-hover"
+          >
+            {t.common.save}
+          </Button>
+        </div>
+        <p className="text-2xs text-slate-400">{t.instSettings.windowNote}</p>
+      </section>
+
+      {divider}
+
+      {/* 4. Live log window */}
+      <section className="space-y-3">
+        <SectionHeading
+          icon={<Terminal className="h-4 w-4 text-brand-light" />}
+          title={t.instSettings.logWindowTitle}
+          description={t.instSettings.logWindowDesc}
+        />
+        <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] p-4 text-xs">
+          <div>
+            <span className="font-semibold text-slate-200">{t.instSettings.showLogOnLaunch}</span>
+            <p className="mt-1 text-2xs text-slate-400">{t.instSettings.logWindowNote}</p>
+          </div>
+          <Switch checked={showLogOnLaunch} onCheckedChange={handleToggleShowLog} />
+        </div>
+      </section>
+
+      {divider}
+
+      {/* 5. Danger zone */}
+      <section className="space-y-4 rounded-2xl border border-danger-500/20 bg-danger-950/10 p-5">
+        <div className="flex items-center gap-2">
+          <Trash2 className="h-4 w-4 text-danger-500" />
+          <h3 className="text-sm font-bold text-danger-300">{t.instSettings.dangerZone}</h3>
+        </div>
+        <p className="text-xs leading-relaxed text-slate-400">{t.instSettings.dangerDesc}</p>
+        <Button
+          variant="destructive"
+          size="sm"
+          onClick={() => setIsDeleteDialogOpen(true)}
+          className="h-8 gap-2 rounded-lg px-3.5 text-xs font-semibold shadow-md shadow-danger-950/40"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>{t.instSettings.deleteThis}</span>
+        </Button>
+      </section>
+        </>
+      ) : (
+        <>
+          <div className="rounded-xl border border-brand-light/20 bg-brand/10 p-3 text-xs text-brand-light leading-relaxed">
+            {t.instSettings.advancedNote}
+          </div>
 
       {/* 2. Java runtime: pick an executable path */}
       <section className="space-y-3">
@@ -257,86 +387,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       {divider}
 
       <LaunchOptionsSections instance={instance} onInstanceUpdated={onInstanceUpdated} />
-
-      {divider}
-
-      {/* 3.5 Default game window size */}
-      <section className="space-y-3">
-        <SectionHeading
-          icon={<MonitorSmartphone className="h-4 w-4 text-brand-light" />}
-          title={t.instSettings.windowTitle}
-          description={t.instSettings.windowDesc}
-        />
-        <div className="flex items-center gap-2 pt-1">
-          <Input
-            type="number"
-            min={1}
-            inputMode="numeric"
-            value={winW}
-            onChange={(e) => setWinW(e.target.value)}
-            placeholder={t.instSettings.windowWidth}
-            aria-label={t.instSettings.windowWidth}
-            className="h-9 w-32 border-white/10 bg-black/30 font-mono text-xs"
-          />
-          <span className="text-xs text-slate-400">×</span>
-          <Input
-            type="number"
-            min={1}
-            inputMode="numeric"
-            value={winH}
-            onChange={(e) => setWinH(e.target.value)}
-            placeholder={t.instSettings.windowHeight}
-            aria-label={t.instSettings.windowHeight}
-            className="h-9 w-32 border-white/10 bg-black/30 font-mono text-xs"
-          />
-          <Button
-            size="sm"
-            onClick={saveWindowSize}
-            className="h-9 shrink-0 bg-brand px-4 text-xs text-on-solid hover:bg-brand-hover"
-          >
-            {t.common.save}
-          </Button>
-        </div>
-        <p className="text-2xs text-slate-400">{t.instSettings.windowNote}</p>
-      </section>
-
-      {divider}
-
-      {/* 4. Live log window */}
-      <section className="space-y-3">
-        <SectionHeading
-          icon={<Terminal className="h-4 w-4 text-brand-light" />}
-          title={t.instSettings.logWindowTitle}
-          description={t.instSettings.logWindowDesc}
-        />
-        <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] p-4 text-xs">
-          <div>
-            <span className="font-semibold text-slate-200">{t.instSettings.showLogOnLaunch}</span>
-            <p className="mt-1 text-2xs text-slate-400">{t.instSettings.logWindowNote}</p>
-          </div>
-          <Switch checked={showLogOnLaunch} onCheckedChange={handleToggleShowLog} />
-        </div>
-      </section>
-
-      {divider}
-
-      {/* 5. Danger zone */}
-      <section className="space-y-4 rounded-2xl border border-danger-500/20 bg-danger-950/10 p-5">
-        <div className="flex items-center gap-2">
-          <Trash2 className="h-4 w-4 text-danger-500" />
-          <h3 className="text-sm font-bold text-danger-300">{t.instSettings.dangerZone}</h3>
-        </div>
-        <p className="text-xs leading-relaxed text-slate-400">{t.instSettings.dangerDesc}</p>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={() => setIsDeleteDialogOpen(true)}
-          className="h-8 gap-2 rounded-lg px-3.5 text-xs font-semibold shadow-md shadow-danger-950/40"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          <span>{t.instSettings.deleteThis}</span>
-        </Button>
-      </section>
+        </>
+      )}
     </motion.div>
   );
 };

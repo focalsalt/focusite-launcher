@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use zip::write::SimpleFileOptions;
 
+use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
 use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides, open_zip};
 use focusite_modpacks::ModpackError;
 
@@ -137,11 +138,12 @@ pub fn overlay_settings(dst: &mut InstanceDiskConfig, src: &InstanceDiskConfig) 
     dst.max_memory_mb = src.max_memory_mb;
     // The Java path is deliberately not carried over: it is machine-specific, and an archive from someone else
     // must not pick which executable the launcher runs.
-    dst.jvm_args = src.jvm_args.clone();
+    // Memory and window size have their own settings: archives made before that rule may still carry them as arguments.
+    dst.jvm_args = strip_memory_jvm_args(&src.jvm_args);
     dst.group = src.group.clone();
-    dst.custom_jvm_args = src.custom_jvm_args.clone();
+    dst.custom_jvm_args = src.custom_jvm_args.as_deref().map(strip_memory_jvm_args);
     dst.environment_vars = src.environment_vars.clone();
-    dst.custom_game_args = src.custom_game_args.clone();
+    dst.custom_game_args = src.custom_game_args.as_deref().map(strip_window_game_args);
 }
 
 /// Names of the settings in `cfg` that differ from a new instance's defaults, for the import summary.
@@ -469,9 +471,9 @@ fn write_export(
     // Machine-specific or private: a local Java path carries the user name, environment variables may hold keys.
     cfg.java_path = None;
     cfg.environment_vars = None;
-    cfg.jvm_args = scrub_user_args(&cfg.jvm_args);
-    cfg.custom_jvm_args = cfg.custom_jvm_args.as_deref().map(scrub_user_args);
-    cfg.custom_game_args = cfg.custom_game_args.as_deref().map(scrub_user_args);
+    cfg.jvm_args = strip_memory_jvm_args(&scrub_user_args(&cfg.jvm_args));
+    cfg.custom_jvm_args = cfg.custom_jvm_args.as_deref().map(|a| strip_memory_jvm_args(&scrub_user_args(a)));
+    cfg.custom_game_args = cfg.custom_game_args.as_deref().map(|a| strip_window_game_args(&scrub_user_args(a)));
     cfg.background_source = BACKGROUND_EXTS
         .iter()
         .map(|e| format!("background.{e}"))
@@ -668,6 +670,17 @@ mod tests {
         let evil_bytes = fs::read(&evil_zip).unwrap();
         assert!(read_zip_config(&mut open_zip(&evil_bytes).unwrap()).is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn imported_archives_lose_memory_and_window_arguments() {
+        let mut src = new_disk_config("a", "a", "1.20.1", "fabric", None);
+        src.custom_jvm_args = Some(vec!["-Xmx8G".into(), "-Xss4m".into()]);
+        src.custom_game_args = Some(vec!["--width".into(), "800".into(), "--demo".into()]);
+        let mut dst = new_disk_config("b", "b", "1.20.1", "fabric", None);
+        overlay_settings(&mut dst, &src);
+        assert_eq!(dst.custom_jvm_args, Some(vec!["-Xss4m".to_string()]));
+        assert_eq!(dst.custom_game_args, Some(vec!["--demo".to_string()]));
     }
 
     #[test]

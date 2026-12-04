@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { Activity, FolderOpen, Play, Plus, Server, Trash2 } from "lucide-react";
+import { Activity, FolderOpen, Pencil, Play, Plus, Server, Trash2 } from "lucide-react";
 import { instanceService } from "@/services/instanceService";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { MinecraftInstance } from "@/types/navigation";
 import type { ServerEntry, ServerPingResult } from "@/services/instanceService";
 import { FramelessEmptyState, tabContentVariants } from "./shared";
@@ -13,6 +14,11 @@ import { useI18n } from "@/i18n";
 import { Tip } from "@/components/ui/tooltip";
 import { localizeBackendText } from "@/lib/errorMessage";
 import { cn } from "@/lib/utils";
+
+type PackMode = "prompt" | "enabled" | "disabled";
+const PACK_MODES: PackMode[] = ["prompt", "enabled", "disabled"];
+const modeOf = (v?: number | null): PackMode => (v === 1 ? "enabled" : v === 0 ? "disabled" : "prompt");
+const valueOf = (m: PackMode): number | null => (m === "enabled" ? 1 : m === "disabled" ? 0 : null);
 
 /** servers.dat stores the icon as bare base64, while a ping returns a full data URI. Falls back to a placeholder if it can't be decoded. */
 const ServerIcon: React.FC<{ icon?: string; alt: string }> = ({ icon, alt }) => {
@@ -49,9 +55,20 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
   const { t } = useI18n();
   const [pingResults, setPingResults] = useState<Record<string, ServerPingResult | null>>({});
   const [isPinging, setIsPinging] = useState<Record<string, boolean>>({});
-  const [isAddServerOpen, setIsAddServerOpen] = useState<boolean>(false);
+  /** The dialog's target: "new", the index of the server being edited, or closed. */
+  const [dialogTarget, setDialogTarget] = useState<"new" | number | null>(null);
   const [newServerName, setNewServerName] = useState<string>("");
   const [newServerIp, setNewServerIp] = useState<string>("");
+  const [packMode, setPackMode] = useState<PackMode>("prompt");
+  const isEditing = typeof dialogTarget === "number";
+
+  const openDialog = (target: "new" | number) => {
+    const server = typeof target === "number" ? servers[target] : undefined;
+    setNewServerName(server?.name ?? "");
+    setNewServerIp(server?.ip ?? "");
+    setPackMode(modeOf(server?.accept_textures));
+    setDialogTarget(target);
+  };
 
   return (
     <>
@@ -75,11 +92,7 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                   <div className="flex items-center gap-2">
                     <Button
                       size="sm"
-                      onClick={() => {
-                        setNewServerName("");
-                        setNewServerIp("");
-                        setIsAddServerOpen(true);
-                      }}
+                      onClick={() => openDialog("new")}
                       className="bg-brand hover:bg-brand-hover text-on-solid text-xs h-8 font-medium"
                     >
                       <Plus className="h-3.5 w-3.5 mr-1" />
@@ -194,6 +207,18 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                               {t.servers.quickPlay}
                             </Button>
 
+                            <Tip label={t.servers.editAttr}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openDialog(idx)}
+                                aria-label={t.servers.editAttr}
+                                className="h-8 px-2 text-slate-400 hover:text-white"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </Button>
+                            </Tip>
+
                             <Button
                               size="sm"
                               variant="ghost"
@@ -215,12 +240,12 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                 )}
               </motion.div>
         {/* 新增伺服器對話框 */}
-        <Dialog open={isAddServerOpen} onOpenChange={setIsAddServerOpen}>
+        <Dialog open={dialogTarget !== null} onOpenChange={(open) => !open && setDialogTarget(null)}>
           <DialogContent className="max-w-md bg-slate-900 border-white/10 text-white">
             <DialogHeader>
               <DialogTitle className="text-sm font-bold flex items-center gap-2">
                 <Server className="w-4 h-4 text-brand-light" />
-                {t.servers.addDialogTitle}
+                {isEditing ? t.servers.editDialogTitle : t.servers.addDialogTitle}
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-3 py-2 text-xs">
@@ -242,28 +267,43 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                   className="bg-white/5 border-white/10 text-xs font-mono"
                 />
               </div>
+              <div>
+                <label htmlFor="server-pack" className="text-slate-400 mb-1 block">{t.servers.resourcePackLabel}</label>
+                <Select value={packMode} onValueChange={(v) => setPackMode(v as PackMode)}>
+                  <SelectTrigger id="server-pack" className="h-8">
+                    <SelectValue>{t.servers.resourcePackModes[packMode]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PACK_MODES.map((m) => (
+                      <SelectItem key={m} value={m}>{t.servers.resourcePackModes[m]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="mt-1 text-2xs text-slate-400">{t.servers.resourcePackHint}</p>
+              </div>
             </div>
             <DialogFooter className="gap-2">
-              <Button variant="outline" size="sm" onClick={() => setIsAddServerOpen(false)} className="border-white/10 text-xs">
+              <Button variant="outline" size="sm" onClick={() => setDialogTarget(null)} className="border-white/10 text-xs">
                 {t.common.cancel}
               </Button>
               <Button
                 size="sm"
                 onClick={async () => {
                   if (!newServerName.trim() || !newServerIp.trim()) return;
-                  const newEntry: ServerEntry = {
+                  const entry: ServerEntry = {
+                    ...(typeof dialogTarget === "number" ? servers[dialogTarget] : { icon_base64: undefined }),
                     name: newServerName.trim(),
                     ip: newServerIp.trim(),
-                    icon_base64: undefined,
+                    accept_textures: valueOf(packMode),
                   };
-                  const next = [...servers, newEntry];
+                  const next = typeof dialogTarget === "number" ? servers.map((s, i) => (i === dialogTarget ? entry : s)) : [...servers, entry];
                   setServers(next);
                   await instanceService.saveInstanceServers(instance.id, next);
-                  setIsAddServerOpen(false);
+                  setDialogTarget(null);
                 }}
                 className="bg-brand hover:bg-brand-hover text-on-solid text-xs"
               >
-                {t.servers.addToList}
+                {isEditing ? t.servers.saveEdit : t.servers.addToList}
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
+use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
 use focusite_core::instance::{sanitize_folder_name, PackFolderKind, VersionCapabilities};
 
 pub fn is_instance_busy(instance_id: &str) -> bool {
@@ -153,6 +154,8 @@ pub struct PackFileDto {
     pub filename: String,
     pub size_bytes: u64,
     pub is_directory: bool,
+    /// `pack.png` as a `data:` URI.
+    pub icon: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -782,13 +785,13 @@ pub fn update_instance_settings(
         };
     }
     if let Some(custom_args) = custom_jvm_args {
-        config.custom_jvm_args = Some(custom_args);
+        config.custom_jvm_args = Some(strip_memory_jvm_args(&custom_args));
     }
     if let Some(envs) = environment_vars {
         config.environment_vars = Some(envs);
     }
     if let Some(game_args) = custom_game_args {
-        config.custom_game_args = Some(game_args);
+        config.custom_game_args = Some(strip_window_game_args(&game_args));
     }
 
     write_instance_config(&inst_dir, &config)?;
@@ -1195,17 +1198,21 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
             let is_zip = filename.ends_with(".zip");
             if is_zip {
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                let icon = focusite_core::mod_side::read_pack_icon(&path);
                 packs.push(PackFileDto {
                     filename,
                     size_bytes: size,
                     is_directory: false,
+                    icon,
                 });
             }
         } else if path.is_dir() {
+            let icon = focusite_core::mod_side::read_pack_icon(&path);
             packs.push(PackFileDto {
                 filename,
                 size_bytes: 0,
                 is_directory: true,
+                icon,
             });
         }
     }

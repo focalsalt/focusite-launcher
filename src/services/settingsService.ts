@@ -7,7 +7,6 @@ import { isTauri } from "@/lib/tauri";
 export interface InstanceDefaults {
   minMemoryMb?: number;
   maxMemoryMb?: number;
-  javaPath?: string;
   customJvmArgs?: string[];
 }
 

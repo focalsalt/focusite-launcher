@@ -1,6 +1,6 @@
 //! Real instance service communicating with Tauri backend or local filesystem storage.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { LoaderType, MinecraftInstance, PackFileInfo } from "@/types/navigation";
 import { isTauri } from "@/lib/tauri";
 
@@ -22,10 +22,13 @@ export interface ModSideInfo {
   side: ModSide;
   /** Null when the side is unknown. */
   source: "jar" | "modrinth" | null;
+  /** `data:` URI or image URL; null when the mod has none. */
+  icon: string | null;
+  /** The side may still change once Modrinth has answered. */
+  pending: boolean;
 }
 
 export interface ModSides {
-  mods: ModSideInfo[];
   modrinthFailed: boolean;
 }
 
@@ -73,7 +76,8 @@ export interface InstanceStatusEvent {
 export interface WorldSummary {
   folder_name: string;
   name: string;
-  seed: string;
+  /** Null when the world files hold none. */
+  seed: string | null;
   game_mode: number;
   is_hardcore: boolean;
   last_played: number;
@@ -93,12 +97,15 @@ export interface DatapackEntry {
   file_name: string;
   is_dir: boolean;
   size_bytes: number;
+  icon?: string | null;
 }
 
 export interface ServerEntry {
   name: string;
   ip: string;
   icon_base64?: string;
+  /** Server resource pack: 1 accept, 0 refuse, null or missing ask on join. */
+  accept_textures?: number | null;
 }
 
 export interface ServerPingResult {
@@ -286,12 +293,17 @@ export const instanceService = {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
   },
 
-  /** Which side each jar in the mods folder belongs to; may ask Modrinth, so it is slower than listing. */
-  async getModSides(instanceId: string): Promise<ModSides> {
+  /**
+   * Details of each jar in the mods folder, handed to `onBatch` as they are read; may ask Modrinth,
+   * so the returned promise settles later than the first batches.
+   */
+  async getModSides(instanceId: string, onBatch: (mods: ModSideInfo[]) => void): Promise<ModSides> {
     if (isTauri()) {
-      return await invoke<ModSides>("get_mod_sides", { instanceId });
+      const channel = new Channel<ModSideInfo[]>();
+      channel.onmessage = onBatch;
+      return await invoke<ModSides>("get_mod_sides", { instanceId, onBatch: channel });
     }
-    return { mods: [], modrinthFailed: false };
+    return { modrinthFailed: false };
   },
 
   /**

@@ -12,6 +12,9 @@ pub struct ServerEntry {
     pub name: String,
     pub ip: String,
     pub icon_base64: Option<String>,
+    /// Server resource pack: `Some(1)` accept, `Some(0)` refuse, `None` ask on join (the game's default).
+    #[serde(default)]
+    pub accept_textures: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -68,6 +71,7 @@ pub fn read_servers_dat(file_path: &Path) -> Result<Vec<ServerEntry>, CoreError>
             name: s.name,
             ip: s.ip,
             icon_base64: s.icon,
+            accept_textures: s.accept_textures,
         })
         .collect();
 
@@ -108,13 +112,14 @@ pub fn write_servers_dat(file_path: &Path, servers: &[ServerEntry]) -> Result<()
             if let Some(mut old) = existing_map.remove(&s.ip) {
                 old.name = s.name.clone();
                 old.icon = s.icon_base64.clone();
+                old.accept_textures = s.accept_textures;
                 old
             } else {
                 RawServerEntry {
                     name: s.name.clone(),
                     ip: s.ip.clone(),
                     icon: s.icon_base64.clone(),
-                    accept_textures: Some(1),
+                    accept_textures: s.accept_textures,
                     hidden: None,
                     extra: std::collections::HashMap::new(),
                 }
@@ -148,11 +153,13 @@ mod tests {
                 name: "Hypixel Network".to_string(),
                 ip: "mc.hypixel.net".to_string(),
                 icon_base64: None,
+                accept_textures: None,
             },
             ServerEntry {
                 name: "Local Test".to_string(),
                 ip: "localhost:25565".to_string(),
                 icon_base64: Some("data:image/png;base64,1234".to_string()),
+                accept_textures: Some(0),
             },
         ];
 
@@ -198,6 +205,7 @@ mod tests {
             name: "Secret Server".to_string(),
             ip: "secret.example.com".to_string(),
             icon_base64: None,
+            accept_textures: Some(0),
         }];
         write_servers_dat(&tmp, &updated_list).unwrap();
 

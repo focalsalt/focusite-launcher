@@ -1,21 +1,23 @@
 import React, { useEffect, useId, useState } from "react";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
 import { settingsService, type InstanceDefaults } from "@/services/settingsService";
 import { splitArgs } from "@/lib/launchOptions";
 import { toast } from "@/lib/toast";
 import { toUserMessage } from "@/lib/errorMessage";
 import { useI18n } from "@/i18n";
-import { cn } from "@/lib/utils";
 
 const FIELD_CLASS = "h-9 border-white/10 bg-black/30 font-mono text-xs";
 
+const RAM_MIN = 1024;
+const RAM_MAX = 16384;
+const RAM_DEFAULT = 4096;
+
 const toForm = (defaults: InstanceDefaults = {}) => ({
-  min: defaults.minMemoryMb ? String(defaults.minMemoryMb) : "",
-  max: defaults.maxMemoryMb ? String(defaults.maxMemoryMb) : "",
-  java: defaults.javaPath ?? "",
+  // The minimum is not editable here; it is passed through unchanged.
+  min: defaults.minMemoryMb ?? 0,
+  max: Math.min(RAM_MAX, Math.max(RAM_MIN, defaults.maxMemoryMb ?? RAM_DEFAULT)),
   jvm: defaults.customJvmArgs?.join(" ") ?? "",
 });
 
@@ -32,38 +34,25 @@ export const InstanceDefaultsForm: React.FC = () => {
       .catch((err) => toast(toUserMessage(err), "error"));
   }, []);
 
-  const field = (key: keyof typeof form) => ({
+  const field = (key: "jvm") => ({
     id: `${id}-${key}`,
     value: form[key],
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value })),
   });
 
-  const label = (key: keyof typeof form, text: string) => (
+  const label = (key: "jvm", text: string) => (
     <label htmlFor={`${id}-${key}`} className="text-xs font-semibold text-slate-300">
       {text}
     </label>
   );
-
-  const browseJava = async () => {
-    try {
-      const picked = await openFileDialog({
-        multiple: false,
-        filters: [{ name: t.instSettings.javaFilter, extensions: ["exe"] }],
-      });
-      if (typeof picked === "string") setForm((f) => ({ ...f, java: picked }));
-    } catch (err) {
-      toast(t.errors.fileDialogFailed(toUserMessage(err)), "error");
-    }
-  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const saved = await settingsService.updateSettings({
         instanceDefaults: {
-          minMemoryMb: Number(form.min) || undefined,
-          maxMemoryMb: Number(form.max) || undefined,
-          javaPath: form.java.trim() || undefined,
+          minMemoryMb: form.min || undefined,
+          maxMemoryMb: form.max,
           customJvmArgs: splitArgs(form.jvm),
         },
       });
@@ -77,26 +66,31 @@ export const InstanceDefaultsForm: React.FC = () => {
 
   return (
     <form onSubmit={save} className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1.5">
-          {label("min", t.settings.defaultsMinMemory)}
-          <Input {...field("min")} type="number" min={256} step={256} placeholder="1024" className={FIELD_CLASS} />
-        </div>
-        <div className="space-y-1.5">
-          {label("max", t.settings.defaultsMaxMemory)}
-          <Input {...field("max")} type="number" min={512} step={256} placeholder="4096" className={FIELD_CLASS} />
-        </div>
-      </div>
       <div className="space-y-1.5">
-        {label("java", t.instSettings.javaTitle)}
-        <div className="flex gap-2">
-          <Input {...field("java")} placeholder={t.instSettings.javaPathPlaceholder} className={cn(
-            FIELD_CLASS,
-            "flex-1",
-          )} />
-          <Button type="button" variant="outline" size="sm" onClick={browseJava} className="h-9 shrink-0 gap-1.5 text-xs">
-            <FolderOpen className="h-3.5 w-3.5" /> {t.inst.browseEllipsis}
-          </Button>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-300">{t.settings.defaultsMaxMemory}</span>
+          <span className="font-mono text-xs text-brand-light">{form.max} MB</span>
+        </div>
+        <Slider
+          value={form.max}
+          min={RAM_MIN}
+          max={RAM_MAX}
+          step={512}
+          onChange={(max) => setForm((f) => ({ ...f, max }))}
+        />
+        <div className="relative h-4 font-mono text-3xs text-slate-400">
+          {[RAM_MIN, RAM_DEFAULT, 8192, RAM_MAX].map((v) => (
+            <span
+              key={v}
+              className="absolute whitespace-nowrap"
+              style={{
+                left: `calc(8px + (100% - 16px) * ${(v - RAM_MIN) / (RAM_MAX - RAM_MIN)})`,
+                transform: v === RAM_MIN ? "none" : v === RAM_MAX ? "translateX(-100%)" : "translateX(-50%)",
+              }}
+            >
+              {v === RAM_DEFAULT ? t.instSettings.recommended4096 : `${v} MB`}
+            </span>
+          ))}
         </div>
       </div>
       <div className="space-y-1.5">
