@@ -211,8 +211,15 @@ const WALK_LEAN = 0.06;
 
 /** One step of a damped spring toward `target` (critically damped by default); returns the new [value, velocity]. */
 const spring = (x: number, v: number, target: number, omega: number, dt: number, zeta = 1): [number, number] => {
-  const nv = v + (omega * omega * (target - x) - 2 * zeta * omega * v) * dt;
-  return [x + nv * dt, nv];
+  // Semi-implicit Euler diverges once omega * dt passes about 0.83 (the 0.1 s frames of throttled drawing), so long
+  // steps are split.
+  const steps = Math.ceil((omega * dt) / 0.4);
+  const h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    v += (omega * omega * (target - x) - 2 * zeta * omega * v) * h;
+    x += v * h;
+  }
+  return [x, v];
 };
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = (a: number, b: number, x: number) => {

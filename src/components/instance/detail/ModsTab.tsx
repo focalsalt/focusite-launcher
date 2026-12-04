@@ -142,6 +142,8 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                               enabled={mod.enabled}
                               onToggle={onToggleMod}
                               info={sides.get(mod.filename)}
+                              loading={sides.isChecking}
+                              showIcon
                             />
                           ))}
                         </div>
@@ -212,6 +214,8 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             enabled={mod.enabled}
                             onToggle={onToggleMod}
                             info={sides.get(mod.filename)}
+                            loading={sides.isChecking}
+                            showIcon
                           />
                         ))}
                       </div>

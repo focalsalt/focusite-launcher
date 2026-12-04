@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use focusite_core::args::{
+use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args, 
     build_classpath, build_launch_arguments, build_legacy_pre16_forge_arguments, LaunchContext,
     QuickPlayTarget,
 };
@@ -338,11 +338,12 @@ fn find_jars(dir: &Path, needle: &str) -> Vec<PathBuf> {
 }
 
 fn jvm_args(config: &InstanceDiskConfig) -> Vec<String> {
-    if config.jvm_args.is_empty() {
+    // The instance's memory setting decides the heap, whatever the arguments say.
+    strip_memory_jvm_args(&if config.jvm_args.is_empty() {
         super::instance::default_jvm_args()
     } else {
         config.jvm_args.clone()
-    }
+    })
 }
 
 /// Forge older than 1.6 starts through its own jar and the LWJGL jars in `bin`.
@@ -635,7 +636,7 @@ async fn start_instance(
         launcher_version: env!("CARGO_PKG_VERSION").into(),
         tweak_class: None,
         quick_play,
-        custom_jvm_args: instance_config.custom_jvm_args.clone().unwrap_or_default(),
+        custom_jvm_args: strip_memory_jvm_args(&instance_config.custom_jvm_args.clone().unwrap_or_default()),
         library_directory: libraries_dir.to_string_lossy().to_string(),
         window_size: match (instance_config.window_width, instance_config.window_height) {
             (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
@@ -649,7 +650,7 @@ async fn start_instance(
         manifest_arguments(&instance_config, &context, &client_jar, &app_data, &libraries_dir, &versions_dir)?
     };
 
-    args.extend(instance_config.custom_game_args.iter().flatten().cloned());
+    args.extend(strip_window_game_args(instance_config.custom_game_args.as_deref().unwrap_or_default()));
 
     // 6. Spawn child process
     let mut child = ProcessLauncher::spawn_direct_with_env(

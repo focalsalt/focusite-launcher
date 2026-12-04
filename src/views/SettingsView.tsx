@@ -22,6 +22,9 @@ import {
   Users,
   UserRound,
   Network,
+  Newspaper,
+  Package,
+  Send,
   SlidersHorizontal,
 } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -42,6 +45,11 @@ import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useAppVersion } from "@/lib/useAppVersion";
 import { cn } from "@/lib/utils";
+
+const LANGUAGES = [
+  ["zh-TW", "繁體中文 (台灣)"],
+  ["en-US", "English (US)"],
+] as const;
 
 const subTabVariants = slideVariants("x", 16);
 
@@ -218,27 +226,19 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
         <>
       {/* 1. Language */}
       <SettingsSection icon={<Languages className="h-4 w-4 text-brand-light" />} title={t.settings.language} description={t.settings.languageDesc}>
-        <div className="flex items-center gap-3">
-          {(
-            [
-              ["zh-TW", "繁體中文 (台灣)"],
-              ["en-US", "English (US)"],
-            ] as const
-          ).map(([code, label]) => (
-            <Button
-              key={code}
-              lang={code}
-              variant={language === code ? "default" : "outline"}
-              size="sm"
-              onClick={() => setLanguage(code)}
-              className={cn(
-                "h-8 text-xs",
-                language === code ? "bg-brand hover:bg-brand-hover text-on-solid" : "border-white/10 text-slate-300",
-              )}
-            >
-              {label}
-            </Button>
-          ))}
+        <div className="max-w-xs">
+          <Select value={language} onValueChange={(code) => setLanguage(code as typeof language)}>
+            <SelectTrigger aria-label={t.settings.language} className="h-9">
+              <SelectValue>{LANGUAGES.find(([code]) => code === language)?.[1]}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {LANGUAGES.map(([code, label]) => (
+                <SelectItem key={code} value={code}>
+                  <span lang={code}>{label}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </SettingsSection>
 
@@ -375,62 +375,54 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
         <>
       <p className="text-xs leading-relaxed text-slate-400">{t.privacy.intro}</p>
 
-      {/* Camp: real sunrise, sunset and weather from the user's coarse location */}
-      <SettingsSection icon={<MapPin className="h-4 w-4 text-brand-light" />} title={t.settings.campTitle}>
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-white/5 bg-black/20 p-4">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-slate-100">{t.settings.campLocation}</span>
-            <p className="max-w-3xl text-2xs leading-relaxed text-slate-400">{t.settings.campLocationDesc}</p>
+      <PrivacyGroup title={t.privacy.optionalGroup} description={t.privacy.optionalGroupDesc} />
+
+      <PrivacyCard
+        icon={<MapPin className="h-4 w-4" />}
+        title={t.settings.campTitle}
+        description={t.settings.campLocationDesc}
+        status={{ on: campLocation, label: campLocation ? t.privacy.on : t.privacy.off }}
+        right={<Switch checked={campLocation} onCheckedChange={handleToggleCampLocation} disabled={isLoading} aria-label={t.settings.campLocation} />}
+        access={t.privacy.campAccess}
+        sent={t.privacy.campSent}
+        risk={t.privacy.campRisk}
+      />
+
+      <PrivacyCard
+        icon={<Users className="h-4 w-4" />}
+        title={t.privacy.presenceTitle}
+        description={t.privacy.presenceWhere}
+        access={t.privacy.presenceAccess}
+        sent={t.privacy.presenceSent}
+        risk={t.privacy.presenceRisk}
+      />
+
+      <PrivacyCard
+        icon={<DownloadCloud className="h-4 w-4" />}
+        title={t.settings.mirrorTitle}
+        description={t.settings.mirrorDesc}
+        status={{ on: enableBmclapi, label: enableBmclapi ? t.privacy.on : t.privacy.off }}
+        right={<Switch checked={enableBmclapi} onCheckedChange={handleToggleBmclapi} disabled={isLoading} aria-label={t.settings.mirrorTitle} />}
+        access={t.privacy.mirrorAccess}
+        sent={t.privacy.mirrorSent}
+        risk={t.privacy.mirrorRisk}
+      >
+        {enableBmclapi && (
+          <div className="flex items-center gap-1.5 text-2xs text-warning-400/90">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{t.settings.mirrorWarning}</span>
           </div>
-          <Switch checked={campLocation} onCheckedChange={handleToggleCampLocation} disabled={isLoading} />
-        </div>
-        <PrivacyDetail access={t.privacy.campAccess} sent={t.privacy.campSent} risk={t.privacy.campRisk} />
-      </SettingsSection>
+        )}
+      </PrivacyCard>
 
-      <Divider />
-
-      <SettingsSection icon={<Users className="h-4 w-4 text-brand-light" />} title={t.privacy.presenceTitle} description={t.privacy.presenceWhere}>
-        <PrivacyDetail access={t.privacy.presenceAccess} sent={t.privacy.presenceSent} risk={t.privacy.presenceRisk} />
-      </SettingsSection>
-
-      <Divider />
-
-      <SettingsSection icon={<UserRound className="h-4 w-4 text-brand-light" />} title={t.privacy.accountTitle}>
-        <PrivacyDetail access={t.privacy.accountAccess} sent={t.privacy.accountSent} risk={t.privacy.accountRisk} />
-      </SettingsSection>
-
-      <Divider />
-
-      <SettingsSection icon={<Network className="h-4 w-4 text-brand-light" />} title={t.privacy.p2pTitle}>
-        <PrivacyDetail access={t.privacy.p2pAccess} sent={t.privacy.p2pSent} risk={t.privacy.p2pRisk} />
-      </SettingsSection>
-
-      <Divider />
-
-      {/* Download engine and mirror */}
-      <SettingsSection icon={<DownloadCloud className="h-4 w-4 text-brand-light" />} title={t.settings.downloadEngineTitle}>
-        <div className="flex items-start justify-between gap-4 rounded-xl border border-white/5 bg-black/20 p-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-100">{t.settings.mirrorTitle}</span>
-            </div>
-            <p className="max-w-3xl text-2xs leading-relaxed text-slate-400">{t.settings.mirrorDesc}</p>
-            {enableBmclapi && (
-              <div className="flex items-center gap-1.5 pt-1 text-2xs text-warning-400/90">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span>{t.settings.mirrorWarning}</span>
-              </div>
-            )}
-          </div>
-          <Switch checked={enableBmclapi} onCheckedChange={handleToggleBmclapi} disabled={isLoading} />
-        </div>
-        <PrivacyDetail access={t.privacy.mirrorAccess} sent={t.privacy.mirrorSent} risk={t.privacy.mirrorRisk} />
-      </SettingsSection>
-
-      <Divider />
-
-      {/* External integrations */}
-      <SettingsSection icon={<Key className="h-4 w-4 text-brand-light" />} title={t.settings.integrations}>
+      <PrivacyCard
+        icon={<Key className="h-4 w-4" />}
+        title={t.settings.integrations}
+        status={{ on: !!curseforgeApiKey.trim(), label: curseforgeApiKey.trim() ? t.privacy.keySet : t.privacy.keyUnset }}
+        access={t.privacy.keyAccess}
+        sent={t.privacy.keySent}
+        risk={t.privacy.keyRisk}
+      >
         <form onSubmit={handleSaveApiKey} className="space-y-2">
           <label htmlFor="curseforge-key" className="text-xs font-semibold text-slate-300">{t.settings.curseforgeKeyLabel}</label>
           <div className="flex items-center gap-2">
@@ -454,10 +446,51 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
               {t.settings.saveKey}
             </Button>
           </div>
-          <p className="pt-1 text-2xs leading-relaxed text-slate-400">{t.settings.keyDesc}</p>
+          <p className="text-2xs leading-relaxed text-slate-400">{t.settings.keyDesc}</p>
         </form>
-        <PrivacyDetail access={t.privacy.keyAccess} sent={t.privacy.keySent} risk={t.privacy.keyRisk} />
-      </SettingsSection>
+      </PrivacyCard>
+
+      <PrivacyGroup title={t.privacy.fixedGroup} description={t.privacy.fixedGroupDesc} />
+
+      <PrivacyCard
+        icon={<UserRound className="h-4 w-4" />}
+        title={t.privacy.accountTitle}
+        access={t.privacy.accountAccess}
+        sent={t.privacy.accountSent}
+        risk={t.privacy.accountRisk}
+      />
+
+      <PrivacyCard
+        icon={<Network className="h-4 w-4" />}
+        title={t.privacy.p2pTitle}
+        access={t.privacy.p2pAccess}
+        sent={t.privacy.p2pSent}
+        risk={t.privacy.p2pRisk}
+      />
+
+      <PrivacyCard
+        icon={<Package className="h-4 w-4" />}
+        title={t.privacy.workshopTitle}
+        access={t.privacy.workshopAccess}
+        sent={t.privacy.workshopSent}
+        risk={t.privacy.workshopRisk}
+      />
+
+      <PrivacyCard
+        icon={<Newspaper className="h-4 w-4" />}
+        title={t.privacy.contentTitle}
+        access={t.privacy.contentAccess}
+        sent={t.privacy.contentSent}
+        risk={t.privacy.contentRisk}
+      />
+
+      <PrivacyCard
+        icon={<RefreshCw className="h-4 w-4" />}
+        title={t.privacy.updateTitle}
+        access={t.privacy.updateAccess}
+        sent={t.privacy.updateSent}
+        risk={t.privacy.updateRisk}
+      />
         </>
       )}
       </motion.div>
@@ -465,23 +498,69 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
   );
 };
 
-/** What a feature reads, where it sends it, and what could go wrong. */
-const PrivacyDetail: React.FC<{ access: string; sent: string; risk: string }> = ({ access, sent, risk }) => {
+/** Heading of a group of privacy cards. */
+const PrivacyGroup: React.FC<{ title: string; description: string }> = ({ title, description }) => (
+  <div className="flex items-baseline gap-3 border-b border-white/5 pb-2 pt-2">
+    <h2 className="text-xs font-bold uppercase tracking-wider text-brand-light">{title}</h2>
+    <p className="text-2xs text-slate-400">{description}</p>
+  </div>
+);
+
+/** One feature: what it reads, where it sends it and what could go wrong, with its switch or status on top. */
+const PrivacyCard: React.FC<{
+  icon: React.ReactNode;
+  title: string;
+  description?: string;
+  status?: { on: boolean; label: string };
+  right?: React.ReactNode;
+  access: string;
+  sent: string;
+  risk: string;
+  children?: React.ReactNode;
+}> = ({ icon, title, description, status, right, access, sent, risk, children }) => {
   const { t } = useI18n();
-  const rows: [string, string, string][] = [
-    [t.privacy.accessLabel, access, "text-slate-300"],
-    [t.privacy.sentLabel, sent, "text-slate-300"],
-    [t.privacy.riskLabel, risk, "text-warning-300/90"],
+  const cells = [
+    { label: t.privacy.accessLabel, text: access, Icon: Eye, box: "border-white/5 bg-black/20", tone: "text-slate-300", head: "text-slate-400" },
+    { label: t.privacy.sentLabel, text: sent, Icon: Send, box: "border-white/5 bg-black/20", tone: "text-slate-300", head: "text-slate-400" },
+    { label: t.privacy.riskLabel, text: risk, Icon: AlertTriangle, box: "border-warning-400/20 bg-warning-400/5", tone: "text-warning-300/90", head: "text-warning-400" },
   ];
   return (
-    <dl className="space-y-1.5 rounded-xl border border-white/5 bg-black/10 p-3 text-2xs leading-relaxed">
-      {rows.map(([label, text, tone]) => (
-        <div key={label} className="grid grid-cols-[4.5rem_1fr] gap-2">
-          <dt className="font-semibold text-slate-400">{label}</dt>
-          <dd className={tone}>{text}</dd>
+    <section className="space-y-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand/30 bg-brand/10 text-brand-light">{icon}</div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-white">{title}</h3>
+              {status && (
+                <span
+                  className={cn(
+                    "rounded-full border px-2 py-0.5 text-3xs font-semibold",
+                    status.on ? "border-brand/40 bg-brand/15 text-brand-light" : "border-white/10 bg-white/5 text-slate-400",
+                  )}
+                >
+                  {status.label}
+                </span>
+              )}
+            </div>
+            {description && <p className="max-w-3xl text-2xs leading-relaxed text-slate-400">{description}</p>}
+          </div>
         </div>
-      ))}
-    </dl>
+        {right}
+      </div>
+      {children}
+      <dl className="grid gap-2 md:grid-cols-3">
+        {cells.map(({ label, text, Icon, box, tone, head }) => (
+          <div key={label} className={cn("space-y-1 rounded-xl border p-3 text-2xs leading-relaxed", box)}>
+            <dt className={cn("flex items-center gap-1.5 font-semibold", head)}>
+              <Icon className="h-3 w-3" aria-hidden="true" />
+              {label}
+            </dt>
+            <dd className={tone}>{text}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 };
 

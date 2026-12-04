@@ -18,6 +18,7 @@ import {
 import { filtersReducer, initialFilters, initialResults, resultsReducer } from "@/lib/workshopReducers";
 import { InstallPlanConfirmDialog } from "@/components/workshop/InstallPlanConfirmDialog";
 import { ProjectRow } from "@/components/workshop/ProjectRow";
+import { ProjectRowSkeleton } from "@/components/workshop/ProjectRowSkeleton";
 import { FilterSidebar } from "@/components/workshop/FilterSidebar";
 import { ProjectDetailPanel } from "@/components/workshop/ProjectDetailPanel";
 import { useProjectDetail } from "@/components/workshop/useProjectDetail";
@@ -240,9 +241,10 @@ export const WorkshopWindow: React.FC = () => {
 
           <ScrollArea className="min-h-0 flex-1" viewportClassName="p-4">
             {isLoading ? (
-              <div className="flex h-64 flex-col items-center justify-center text-slate-400">
-                <Loader2 className="mb-3 h-8 w-8 animate-spin text-brand-light" />
-                <p className="text-sm">{t.workshopWin.loading}</p>
+              <div className="space-y-2" aria-busy="true" aria-label={t.workshopWin.loading}>
+                {Array.from({ length: 8 }, (_, i) => (
+                  <ProjectRowSkeleton key={i} />
+                ))}
               </div>
             ) : projects.length === 0 ? (
               <div className="flex h-64 flex-col items-center justify-center text-slate-400">

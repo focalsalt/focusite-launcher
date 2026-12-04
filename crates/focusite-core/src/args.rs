@@ -120,6 +120,28 @@ fn push_window_size(args: &mut Vec<String>, context: &LaunchContext) {
     }
 }
 
+/// Drops JVM arguments that set the heap size; the instance's memory setting owns it.
+pub fn strip_memory_jvm_args(args: &[String]) -> Vec<String> {
+    args.iter().filter(|a| !a.starts_with("-Xmx") && !a.starts_with("-Xms")).cloned().collect()
+}
+
+/// Drops game arguments that set the window size or fullscreen; the instance's window setting owns them.
+pub fn strip_window_game_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut iter = args.iter();
+    while let Some(a) = iter.next() {
+        match a.as_str() {
+            "--width" | "--height" => {
+                iter.next();
+            }
+            "--fullscreen" => {}
+            _ if a.starts_with("--width=") || a.starts_with("--height=") => {}
+            _ => out.push(a.clone()),
+        }
+    }
+    out
+}
+
 /// Builds complete command-line arguments to launch Minecraft.
 pub fn build_launch_arguments(
     manifest: &VersionManifest,
@@ -307,6 +329,16 @@ pub fn build_legacy_pre16_forge_arguments(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn managed_arguments_are_stripped() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::strip_memory_jvm_args(&v(&["-Xmx4G", "-Xss4m", "-Xms512M"])), v(&["-Xss4m"]));
+        assert_eq!(
+            super::strip_window_game_args(&v(&["--width", "800", "--demo", "--height=600", "--fullscreen", "--height", "5"])),
+            v(&["--demo"])
+        );
+    }
+
     use super::*;
 
     #[test]

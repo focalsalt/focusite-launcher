@@ -25,11 +25,13 @@ export const setCampGameRunning = (value: boolean): void => {
   gameRunning = value;
 };
 
-/** Follows minimize and restore (Windows reports a 0x0 size while minimized); returns the stop function. */
+/** Follows minimize and restore, which both resize the window; returns the stop function. */
 export const watchCampWindow = (): (() => void) => {
   if (!isTauri()) return () => {};
-  const unlisten = getCurrentWindow().onResized(({ payload }) => {
-    minimized = payload.width === 0 || payload.height === 0;
+  const window = getCurrentWindow();
+  // The reported size of a minimized window is not zero on Windows, so ask the window itself.
+  const unlisten = window.onResized(async () => {
+    minimized = await window.isMinimized();
   });
   return () => void unlisten.then((stop) => stop()).catch(() => {});
 };

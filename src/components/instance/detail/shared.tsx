@@ -4,7 +4,7 @@ import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { CircleHelp, Monitor, MonitorSmartphone, Server } from "lucide-react";
+import { CircleHelp, Monitor, MonitorSmartphone, Package, Server } from "lucide-react";
 import type { ModSideInfo } from "@/services/instanceService";
 import type { PackFileInfo } from "@/types/navigation";
 import { useI18n } from "@/i18n";
@@ -56,9 +56,13 @@ export function PackItem({
   return (
     <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs">
       <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 border border-white/10 text-brand-light">
-          <Icon className="h-4 w-4" />
-        </div>
+        {pack.icon ? (
+          <img src={pack.icon} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg border border-white/10 bg-white/5 object-cover [image-rendering:pixelated]" />
+        ) : (
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 border border-white/10 text-brand-light">
+            <Icon className="h-5 w-5" />
+          </div>
+        )}
         <div>
           <div className="flex items-center gap-2">
             <span className="font-semibold text-slate-200">{pack.filename}</span>
@@ -88,6 +92,8 @@ export const ModItem = React.memo(function ModItem({
   enabled,
   onToggle,
   info,
+  loading,
+  showIcon,
 }: {
   /** File name; identifies the mod and is shown while it has no declared name. */
   name: string;
@@ -96,31 +102,57 @@ export const ModItem = React.memo(function ModItem({
   onToggle: (name: string, checked: boolean) => void;
   /** Omitted while it is still being read, and for lists that do not read it. Pass a stable object. */
   info?: ModSideInfo;
+  /** The details are being read: rows without `info` show placeholders. */
+  loading?: boolean;
+  /** Reserve the icon slot (lists whose details are read). */
+  showIcon?: boolean;
 }) {
   const { t } = useI18n();
   const side = info?.side;
   const SideIcon = side && SIDE_ICONS[side];
   const sideHint = info?.source ? t.mods.sideSources[info.source] : t.mods.sideUnknownHint;
   const title = info?.name ?? name;
+  const waitingInfo = !!loading && !info;
+  const waitingSide = waitingInfo || !!info?.pending;
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs">
-      <div className="min-w-0 break-all">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-semibold text-slate-200" title={name}>{title}</span>
-          {info?.version && (
-            <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-300">
-              {t.mods.versionBadge(info.version)}
-            </Badge>
+      <div className="flex min-w-0 items-center gap-3">
+        {showIcon &&
+          (info?.icon ? (
+            <img
+              src={info.icon}
+              alt=""
+              loading="lazy"
+              className="h-10 w-10 shrink-0 rounded-lg border border-white/10 bg-white/5 object-cover"
+            />
+          ) : waitingInfo ? (
+            <Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
+          ) : (
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-400">
+              <Package className="h-5 w-5" />
+            </div>
+          ))}
+        <div className="min-w-0 break-all">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-200" title={name}>{title}</span>
+            {waitingInfo && <Skeleton className="h-4 w-14" />}
+            {info?.version && (
+              <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-300">
+                {t.mods.versionBadge(info.version)}
+              </Badge>
+            )}
+          </div>
+          {waitingInfo && <Skeleton className="mt-1 h-3 w-40" />}
+          {info?.mcVersion && (
+            <p className="mt-0.5 text-2xs text-slate-400">
+              Minecraft {formatMcRange(info.mcVersion, t.mods.mcRange)}
+            </p>
           )}
         </div>
-        {info?.mcVersion && (
-          <p className="mt-0.5 text-2xs text-slate-400">
-            Minecraft {formatMcRange(info.mcVersion, t.mods.mcRange)}
-          </p>
-        )}
       </div>
       <div className="flex shrink-0 items-center gap-2.5">
-        {side && SideIcon && (
+        {waitingSide && <Skeleton className="h-5 w-14 rounded-full" aria-label={t.mods.sideChecking} />}
+        {!waitingSide && side && SideIcon && (
           <Badge
             variant="outline"
             title={sideHint}
