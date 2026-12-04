@@ -152,9 +152,11 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
     }
   };
 
-  const handleRamChange = async (val: number) => {
+  /** Moves the slider only; the value is saved when the pointer is released. */
+  const handleRamChange = (val: number) => dispatchSettings({ type: "change", changes: { maxRam: val } });
+
+  const handleRamCommit = async (val: number) => {
     if (!instance) return;
-    dispatchSettings({ type: "change", changes: { maxRam: val } });
     try {
       const updated = await instanceService.updateInstanceSettings(instance.id, {
         maxMemoryMb: val,
@@ -519,7 +521,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               <Square className="h-3.5 w-3.5 fill-current" />
               <span>
                 {t.common.forceStop(runningPid ?? 0)}
-                {runningAccountName ? ` • ${runningAccountName}` : ""})
+                {runningAccountName ? ` • ${runningAccountName}` : ""}
               </span>
             </Button>
           ) : isLaunching ? (
@@ -633,7 +635,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
             {/* 6. 實例設定分頁 (扁平無框設計) */}
             {activeSubTab === "settings" && (
-              <SettingsTab key="settings" instance={instance} maxRam={maxRam} handleRamChange={handleRamChange} selectedJavaPath={selectedJavaPath} handleJavaChange={handleJavaChange} systemJavas={systemJavas} showLogOnLaunch={showLogOnLaunch} handleToggleShowLog={handleToggleShowLog} onInstanceUpdated={onInstanceUpdated} setIsDeleteDialogOpen={setIsDeleteDialogOpen} tabDirection={tabDirection} />
+              <SettingsTab key="settings" instance={instance} maxRam={maxRam} handleRamChange={handleRamChange} handleRamCommit={handleRamCommit} selectedJavaPath={selectedJavaPath} handleJavaChange={handleJavaChange} systemJavas={systemJavas} showLogOnLaunch={showLogOnLaunch} handleToggleShowLog={handleToggleShowLog} onInstanceUpdated={onInstanceUpdated} setIsDeleteDialogOpen={setIsDeleteDialogOpen} tabDirection={tabDirection} />
             )}
           </AnimatePresence>
         </div>

@@ -10,17 +10,19 @@ use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use crate::CoreError;
 
-/// Serializes i64 as a string so 64-bit seeds survive JavaScript's 2^53 number limit.
-mod i64_as_string {
+/// Serializes an i64 seed as a string so 64-bit seeds survive JavaScript's 2^53 number limit.
+mod opt_i64_as_string {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(v: &i64, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&v.to_string())
+    pub fn serialize<S: Serializer>(v: &Option<i64>, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Some(v) => s.serialize_str(&v.to_string()),
+            None => s.serialize_none(),
+        }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
-        let s = String::deserialize(d)?;
-        s.parse().map_err(serde::de::Error::custom)
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+        Option::<String>::deserialize(d)?.map(|s| s.parse().map_err(serde::de::Error::custom)).transpose()
     }
 }
 
@@ -28,8 +30,9 @@ mod i64_as_string {
 pub struct WorldSummary {
     pub folder_name: String,
     pub name: String,
-    #[serde(with = "i64_as_string")]
-    pub seed: i64,
+    /// `None` when the world files do not hold one.
+    #[serde(with = "opt_i64_as_string")]
+    pub seed: Option<i64>,
     pub game_mode: u8, // 0: Survival, 1: Creative, 2: Adventure, 3: Spectator
     pub is_hardcore: bool,
     pub last_played: i64, // ms timestamp
@@ -47,8 +50,11 @@ struct LevelDatRoot {
 struct LevelData {
     #[serde(rename = "LevelName")]
     level_name: Option<String>,
+    /// Before 1.16.
     #[serde(rename = "RandomSeed")]
     random_seed: Option<i64>,
+    #[serde(rename = "WorldGenSettings")]
+    world_gen_settings: Option<WorldGenSettings>,
     #[serde(rename = "GameType")]
     game_type: Option<i32>,
     #[serde(rename = "hardcore")]
@@ -60,9 +66,39 @@ struct LevelData {
 }
 
 #[derive(Deserialize)]
+struct WorldGenSettings {
+    seed: Option<i64>,
+}
+
+/// `data/minecraft/world_gen_settings.dat`, where newer versions keep the settings instead of level.dat.
+#[derive(Deserialize)]
+struct WorldGenFile {
+    data: WorldGenSettings,
+}
+
+#[derive(Deserialize)]
 struct LevelVersion {
     #[serde(rename = "Name")]
     name: Option<String>,
+}
+
+/// The file's bytes, gunzipped when they are gzip (Minecraft writes NBT files gzipped).
+fn read_nbt_bytes(path: &Path) -> Result<Vec<u8>, CoreError> {
+    let file_bytes = fs::read(path)?;
+    let mut buf = Vec::new();
+    Ok(if GzDecoder::new(&file_bytes[..]).read_to_end(&mut buf).is_ok() { buf } else { file_bytes })
+}
+
+/// level.dat's `WorldGenSettings.seed`, else the pre-1.16 `RandomSeed`, else the separate settings file.
+fn world_seed(folder: &Path, data: &LevelData) -> Option<i64> {
+    data.world_gen_settings
+        .as_ref()
+        .and_then(|w| w.seed)
+        .or(data.random_seed)
+        .or_else(|| {
+            let bytes = read_nbt_bytes(&folder.join("data").join("minecraft").join("world_gen_settings.dat")).ok()?;
+            fastnbt::from_bytes::<WorldGenFile>(&bytes).ok()?.data.seed
+        })
 }
 
 /// Parses a level.dat file from the specified path.
@@ -75,18 +111,7 @@ pub fn parse_level_dat(folder_path: &Path) -> Result<WorldSummary, CoreError> {
         )));
     }
 
-    let file_bytes = fs::read(&dat_path)?;
-
-    // Try gzip decompressing first
-    let decompressed = {
-        let mut decoder = GzDecoder::new(&file_bytes[..]);
-        let mut buf = Vec::new();
-        if decoder.read_to_end(&mut buf).is_ok() {
-            buf
-        } else {
-            file_bytes.clone()
-        }
-    };
+    let decompressed = read_nbt_bytes(&dat_path)?;
 
     let root: LevelDatRoot = fastnbt::from_bytes(&decompressed)
         .map_err(|e| CoreError::InvalidManifest(format!("Failed to parse level.dat NBT: {}", e)))?;
@@ -97,8 +122,8 @@ pub fn parse_level_dat(folder_path: &Path) -> Result<WorldSummary, CoreError> {
         .unwrap_or("unknown")
         .to_string();
 
+    let seed = world_seed(folder_path, &root.data);
     let name = root.data.level_name.unwrap_or_else(|| folder_name.clone());
-    let seed = root.data.random_seed.unwrap_or(0);
     let game_mode = root.data.game_type.unwrap_or(0).clamp(0, 3) as u8;
     let is_hardcore = root.data.hardcore.unwrap_or(0) != 0;
     let last_played = root.data.last_played.unwrap_or(0);
@@ -262,6 +287,8 @@ pub struct DatapackEntry {
     pub file_name: String,
     pub is_dir: bool,
     pub size_bytes: u64,
+    /// `pack.png` as a `data:` URI.
+    pub icon: Option<String>,
 }
 
 fn dir_size(dir: &Path) -> u64 {
@@ -295,11 +322,13 @@ pub fn list_world_datapacks(instance_dir: &Path, folder_name: &str) -> Result<Ve
         let file_name = entry.file_name().to_string_lossy().to_string();
         if path.is_dir() {
             if path.join("pack.mcmeta").is_file() {
-                out.push(DatapackEntry { file_name, is_dir: true, size_bytes: dir_size(&path) });
+                let icon = crate::mod_side::read_pack_icon(&path);
+                out.push(DatapackEntry { file_name, is_dir: true, size_bytes: dir_size(&path), icon });
             }
         } else if file_name.to_lowercase().ends_with(".zip") {
             let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push(DatapackEntry { file_name, is_dir: false, size_bytes });
+            let icon = crate::mod_side::read_pack_icon(&path);
+            out.push(DatapackEntry { file_name, is_dir: false, size_bytes, icon });
         }
     }
     out.sort_by_key(|a| a.file_name.to_lowercase());
@@ -390,6 +419,56 @@ fn resolve_world_dir(instance_dir: &Path, folder_name: &str) -> Result<PathBuf, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Serialize)]
+    struct Seed {
+        seed: i64,
+    }
+    #[derive(Serialize)]
+    struct Settings {
+        #[serde(rename = "WorldGenSettings")]
+        world_gen_settings: Seed,
+    }
+    #[derive(Serialize)]
+    struct Level<T: Serialize> {
+        #[serde(rename = "Data")]
+        data: T,
+    }
+    #[derive(Serialize)]
+    struct Separate {
+        data: Seed,
+    }
+
+    fn gz(bytes: Vec<u8>) -> Vec<u8> {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&bytes).unwrap();
+        enc.finish().unwrap()
+    }
+
+    #[test]
+    fn seed_from_level_dat_or_separate_file() {
+        let root = std::env::temp_dir().join(format!("seed_test_{}", std::process::id()));
+        let new = root.join("new");
+        let separate = root.join("separate");
+        fs::create_dir_all(separate.join("data").join("minecraft")).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        let level = Level { data: Settings { world_gen_settings: Seed { seed: -123 } } };
+        fs::write(new.join("level.dat"), gz(fastnbt::to_bytes(&level).unwrap())).unwrap();
+        assert_eq!(parse_level_dat(&new).unwrap().seed, Some(-123));
+
+        #[derive(Serialize)]
+        struct Empty {
+            #[serde(rename = "LevelName")]
+            name: String,
+        }
+        let level = Level { data: Empty { name: "w".into() } };
+        fs::write(separate.join("level.dat"), gz(fastnbt::to_bytes(&level).unwrap())).unwrap();
+        assert_eq!(parse_level_dat(&separate).unwrap().seed, None);
+        let file = Separate { data: Seed { seed: 42 } };
+        fs::write(separate.join("data").join("minecraft").join("world_gen_settings.dat"), gz(fastnbt::to_bytes(&file).unwrap())).unwrap();
+        assert_eq!(parse_level_dat(&separate).unwrap().seed, Some(42));
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn test_datapack_list_and_delete() {

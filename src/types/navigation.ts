@@ -39,6 +39,8 @@ export interface PackFileInfo {
   filename: string;
   sizeBytes: number;
   isDirectory: boolean;
+  /** `data:` URI of the pack's `pack.png`. */
+  icon?: string | null;
   size?: number;
   path?: string;
   modified?: number;

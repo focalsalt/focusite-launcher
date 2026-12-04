@@ -87,7 +87,7 @@ export const DatapacksPanel: React.FC<DatapacksPanelProps> = ({ instanceId, worl
           {packs.map((p) => (
             <PackItem
               key={p.file_name}
-              pack={{ filename: p.file_name, sizeBytes: p.size_bytes, isDirectory: p.is_dir }}
+              pack={{ filename: p.file_name, sizeBytes: p.size_bytes, isDirectory: p.is_dir, icon: p.icon }}
               icon={Package}
               action={
                 <Tip label={t.worlds.datapackDelete}>

@@ -344,7 +344,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     >
                       <Square className="h-3 w-3 fill-current" />
                       <span>
-                        {t.common.forceStop(runningInstances[inst.id].pid)})
+                        {t.common.forceStop(runningInstances[inst.id].pid)}
                       </span>
                     </Button>
                   ) : (

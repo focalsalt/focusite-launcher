@@ -21,22 +21,176 @@
         -webkit-user-select: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       }
-      @keyframes splash-pulse {
+
+      /* === Focusite Icon-Driven Loading Animations === */
+      @keyframes fc-ambient-glow {
         0%, 100% {
-          transform: scale(0.97);
-          opacity: 0.88;
-          filter: drop-shadow(0 0 16px rgba(82, 164, 58, 0.28));
+          transform: scale(0.92);
+          opacity: 0.42;
         }
-        50% {
-          transform: scale(1.03);
+        28% {
+          transform: scale(0.86);
+          opacity: 0.3;
+        }
+        55% {
+          transform: scale(1.12);
+          opacity: 0.78;
+        }
+        78% {
+          transform: scale(0.98);
+          opacity: 0.5;
+        }
+      }
+
+      @keyframes fc-hex-ripple {
+        0%, 50% {
+          transform: scale(1);
+          opacity: 0;
+        }
+        56% {
+          transform: scale(1.01);
+          opacity: 0.55;
+        }
+        92% {
+          transform: scale(1.24);
+          opacity: 0;
+        }
+        100% {
+          transform: scale(1.24);
+          opacity: 0;
+        }
+      }
+
+      @keyframes fc-hex-trace {
+        0% {
+          stroke-dashoffset: 0;
+        }
+        100% {
+          stroke-dashoffset: -100;
+        }
+      }
+
+      @keyframes fc-face-top {
+        0%, 100% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+        28% {
+          transform: translate(0px, -9px);
+          filter: brightness(1.08);
+        }
+        54% {
+          transform: translate(0px, 0px);
+          filter: brightness(1.16);
+        }
+        72% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+      }
+
+      @keyframes fc-face-left {
+        0%, 100% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+        28% {
+          transform: translate(-8px, 4.6px);
+          filter: brightness(1.04);
+        }
+        54% {
+          transform: translate(0px, 0px);
+          filter: brightness(1.12);
+        }
+        72% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+      }
+
+      @keyframes fc-face-right {
+        0%, 100% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+        28% {
+          transform: translate(8px, 4.6px);
+          filter: brightness(1.04);
+        }
+        54% {
+          transform: translate(0px, 0px);
+          filter: brightness(1.12);
+        }
+        72% {
+          transform: translate(0px, 0px);
+          filter: brightness(1);
+        }
+      }
+
+      @keyframes fc-seam-pulse {
+        0%, 100% { opacity: 0.14; }
+        28% { opacity: 0.04; }
+        55% { opacity: 0.45; }
+        76% { opacity: 0.16; }
+      }
+
+      @keyframes fc-reticle-tl {
+        0%, 100% { transform: translate(0px, 0px); opacity: 0.96; }
+        28% { transform: translate(-15px, -15px); opacity: 0.65; }
+        52% { transform: translate(3px, 3px); opacity: 1; }
+        66%, 85% { transform: translate(0px, 0px); opacity: 1; }
+      }
+
+      @keyframes fc-reticle-tr {
+        0%, 100% { transform: translate(0px, 0px); opacity: 0.96; }
+        28% { transform: translate(15px, -15px); opacity: 0.65; }
+        52% { transform: translate(-3px, 3px); opacity: 1; }
+        66%, 85% { transform: translate(0px, 0px); opacity: 1; }
+      }
+
+      @keyframes fc-reticle-bl {
+        0%, 100% { transform: translate(0px, 0px); opacity: 0.96; }
+        28% { transform: translate(-15px, 15px); opacity: 0.65; }
+        52% { transform: translate(3px, -3px); opacity: 1; }
+        66%, 85% { transform: translate(0px, 0px); opacity: 1; }
+      }
+
+      @keyframes fc-reticle-br {
+        0%, 100% { transform: translate(0px, 0px); opacity: 0.96; }
+        28% { transform: translate(15px, 15px); opacity: 0.65; }
+        52% { transform: translate(-3px, -3px); opacity: 1; }
+        66%, 85% { transform: translate(0px, 0px); opacity: 1; }
+      }
+
+      @keyframes fc-core-lock {
+        0% {
+          transform: scale(1) rotate(0deg);
+          opacity: 0.94;
+        }
+        28% {
+          transform: scale(0.76) rotate(45deg);
+          opacity: 0.78;
+        }
+        54% {
+          transform: scale(1.18) rotate(90deg);
           opacity: 1;
-          filter: drop-shadow(0 0 36px rgba(82, 164, 58, 0.6));
+        }
+        70%, 100% {
+          transform: scale(1) rotate(90deg);
+          opacity: 0.96;
         }
       }
-      @keyframes dot-blink {
-        0%, 100% { opacity: 0.4; }
-        50% { opacity: 1; }
+
+      @keyframes fc-progress-slide {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
       }
+
+      /* === Splash Layout === */
       #splash-container {
         position: fixed;
         inset: 0;
@@ -46,70 +200,251 @@
         justify-content: center;
         width: 100%;
         height: 100%;
-        background: radial-gradient(circle at 50% 30%, rgba(60, 133, 39, 0.16) 0%, #0b0f17 72%);
+        background:
+          radial-gradient(circle at 50% 34%, rgba(82, 164, 58, 0.14) 0%, rgba(11, 15, 23, 0) 58%),
+          radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+          #0b0f17;
+        background-size: 100% 100%, 20px 20px, 100% 100%;
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 16px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px rgba(0, 0, 0, 0.7);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.08),
+          inset 0 0 48px rgba(0, 0, 0, 0.45),
+          0 24px 60px rgba(0, 0, 0, 0.72);
         cursor: grab;
+        overflow: hidden;
       }
       #splash-container:active {
         cursor: grabbing;
       }
-      .crystal-svg {
-        animation: splash-pulse 2.4s ease-in-out infinite;
+
+      /* Top accent hairline */
+      .splash-top-accent {
+        position: absolute;
+        top: 0;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 160px;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(82, 164, 58, 0.7), transparent);
+        pointer-events: none;
       }
-      .brand-title {
-        margin-top: 18px;
-        font-size: 15px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #f8fafc;
-        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
-      }
-      .brand-subtitle-wrapper {
-        margin-top: 6px;
+
+      .icon-stage {
+        position: relative;
+        width: 120px;
+        height: 120px;
         display: flex;
         align-items: center;
-        gap: 6px;
+        justify-content: center;
       }
-      .status-dot {
-        width: 6px;
-        height: 6px;
+
+      .icon-glow {
+        position: absolute;
+        width: 108px;
+        height: 108px;
         border-radius: 50%;
-        background-color: #52a43a;
-        box-shadow: 0 0 8px rgba(82, 164, 58, 0.8);
-        animation: dot-blink 1.8s ease-in-out infinite;
+        background: radial-gradient(circle, rgba(82, 164, 58, 0.36) 0%, rgba(60, 133, 39, 0.12) 48%, transparent 72%);
+        filter: blur(12px);
+        animation: fc-ambient-glow 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        pointer-events: none;
       }
+
+      .crystal-svg {
+        position: relative;
+        z-index: 1;
+        width: 96px;
+        height: 96px;
+        overflow: visible;
+        filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.48));
+      }
+
+      .fc-hex-ripple {
+        transform-origin: 256px 256px;
+        animation: fc-hex-ripple 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      }
+
+      .fc-hex-trace {
+        stroke-dasharray: 20 30;
+        animation: fc-hex-trace 2.2s linear infinite;
+      }
+
+      .fc-face-top {
+        animation: fc-face-top 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+      }
+
+      .fc-face-left {
+        animation: fc-face-left 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+      }
+
+      .fc-face-right {
+        animation: fc-face-right 2.4s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+      }
+
+      .fc-seam {
+        animation: fc-seam-pulse 2.4s ease-in-out infinite;
+      }
+
+      .fc-reticle-tl {
+        animation: fc-reticle-tl 2.4s cubic-bezier(0.34, 1.3, 0.64, 1) infinite;
+      }
+
+      .fc-reticle-tr {
+        animation: fc-reticle-tr 2.4s cubic-bezier(0.34, 1.3, 0.64, 1) infinite;
+      }
+
+      .fc-reticle-bl {
+        animation: fc-reticle-bl 2.4s cubic-bezier(0.34, 1.3, 0.64, 1) infinite;
+      }
+
+      .fc-reticle-br {
+        animation: fc-reticle-br 2.4s cubic-bezier(0.34, 1.3, 0.64, 1) infinite;
+      }
+
+      .fc-core {
+        transform-origin: 256px 256px;
+        animation: fc-core-lock 2.4s cubic-bezier(0.34, 1.25, 0.64, 1) infinite;
+      }
+
+      .brand-block {
+        margin-top: 14px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .brand-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        color: #f8fafc;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+      }
+
+      .progress-track {
+        margin-top: 12px;
+        width: 148px;
+        height: 2px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.14);
+        overflow: hidden;
+      }
+
+      .progress-beam {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, transparent, #52a43a 55%, #b7f29e 100%);
+        box-shadow: 0 0 10px rgba(82, 164, 58, 0.75);
+        animation: fc-progress-slide 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
       .brand-subtitle {
-        font-size: 12px;
+        margin-top: 10px;
+        font-size: 11.5px;
         color: #94a3b8;
-        letter-spacing: 0.02em;
+        letter-spacing: 0.03em;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .icon-glow,
+        .fc-hex-ripple,
+        .fc-hex-trace,
+        .fc-face-top,
+        .fc-face-left,
+        .fc-face-right,
+        .fc-seam,
+        .fc-reticle-tl,
+        .fc-reticle-tr,
+        .fc-reticle-bl,
+        .fc-reticle-br,
+        .fc-core,
+        .progress-beam {
+          animation: none !important;
+        }
+        .fc-hex-ripple {
+          opacity: 0;
+        }
+        .progress-beam {
+          width: 100%;
+          opacity: 0.6;
+        }
       }
     </style>
   </head>
 
   <body data-tauri-drag-region>
     <div id="splash-container" data-tauri-drag-region>
-      <div data-tauri-drag-region style="position: relative; display: flex; align-items: center; justify-content: center;">
-        <svg class="crystal-svg" width="64" height="64" viewBox="0 0 512 512" fill="none">
-          <polygon points="256,72 416,164 256,256 96,164" fill="#52A43A" />
-          <polygon points="96,164 256,256 256,440 96,348" fill="#3C8527" />
-          <polygon points="256,256 416,164 416,348 256,440" fill="#2E6B1D" />
+      <div class="splash-top-accent"></div>
+
+      <div class="icon-stage" data-tauri-drag-region>
+        <div class="icon-glow"></div>
+        <svg class="crystal-svg" viewBox="0 0 512 512" fill="none" aria-label="Focusite Launcher">
+          <defs>
+            <linearGradient id="fc-trace-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#a7f3a0" />
+              <stop offset="50%" stop-color="#52a43a" />
+              <stop offset="100%" stop-color="#ffffff" />
+            </linearGradient>
+          </defs>
+
+          <!-- Outer hexagonal lock-on ripple derived from the icon silhouette -->
+          <polygon
+            class="fc-hex-ripple"
+            points="256,72 416,164 416,348 256,440 96,348 96,164"
+            stroke="#52A43A"
+            stroke-width="6"
+            stroke-linejoin="round"
+            fill="none"
+          />
+
+          <!-- Isometric crystal cube facets -->
+          <polygon class="fc-face-top" points="256,72 416,164 256,256 96,164" fill="#52A43A" />
+          <polygon class="fc-face-left" points="96,164 256,256 256,440 96,348" fill="#3C8527" />
+          <polygon class="fc-face-right" points="256,256 416,164 416,348 256,440" fill="#2E6B1D" />
+
+          <!-- Subtle inner facet seams -->
+          <path
+            class="fc-seam"
+            d="M 96,164 L 256,256 L 416,164 M 256,256 L 256,440"
+            stroke="#FFFFFF"
+            stroke-width="3"
+            stroke-linecap="round"
+            fill="none"
+          />
+
+          <!-- Energy light trace running along the icon's hexagonal perimeter -->
+          <path
+            class="fc-hex-trace"
+            pathLength="100"
+            d="M 256,72 L 416,164 L 416,348 L 256,440 L 96,348 L 96,164 Z"
+            stroke="url(#fc-trace-grad)"
+            stroke-width="8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            fill="none"
+          />
+
+          <!-- Optical focus reticle corners -->
           <g stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none">
-            <path d="M 216,216 L 216,196 L 236,196" />
-            <path d="M 276,196 L 296,196 L 296,216" />
-            <path d="M 216,296 L 216,316 L 236,316" />
-            <path d="M 276,316 L 296,316 L 296,296" />
+            <path class="fc-reticle-tl" d="M 216,216 L 216,196 L 236,196" />
+            <path class="fc-reticle-tr" d="M 276,196 L 296,196 L 296,216" />
+            <path class="fc-reticle-bl" d="M 216,296 L 216,316 L 236,316" />
+            <path class="fc-reticle-br" d="M 276,316 L 296,316 L 296,296" />
           </g>
-          <polygon points="256,238 274,256 256,274 238,256" fill="#FFFFFF" />
+
+          <!-- Focal singularity diamond -->
+          <polygon class="fc-core" points="256,238 274,256 256,274 238,256" fill="#FFFFFF" />
         </svg>
       </div>
-      <div data-tauri-drag-region style="text-align: center; display: flex; flex-direction: column; align-items: center;">
-        <div data-tauri-drag-region class="brand-title">Focusite Launcher</div>
-        <div data-tauri-drag-region class="brand-subtitle-wrapper">
-          <div class="status-dot"></div>
-          <div data-tauri-drag-region class="brand-subtitle">正在載入核心模組與驗證身分...</div>
+
+      <div class="brand-block" data-tauri-drag-region>
+        <div class="brand-title" data-tauri-drag-region>Focusite Launcher</div>
+        <div class="progress-track" data-tauri-drag-region>
+          <div class="progress-beam"></div>
         </div>
+        <div class="brand-subtitle" data-tauri-drag-region>正在載入核心模組與驗證身分...</div>
       </div>
     </div>
 
