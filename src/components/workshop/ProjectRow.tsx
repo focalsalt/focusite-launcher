@@ -59,7 +59,7 @@ export const ProjectRow = React.memo(({ project, active, checked, onSelect }: Pr
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {project.categories.slice(0, 3).map((c) => (
           <Badge key={c} variant="outline" className="border-white/10 px-1.5 py-0 text-3xs font-normal text-slate-400">
-            {formatCategory(c)}
+            {formatCategory(c, t.workshopTags.tags)}
           </Badge>
         ))}
       </div>

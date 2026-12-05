@@ -100,9 +100,10 @@ export interface MigrationPlan {
 }
 
 export const workshopService = {
-  async openWorkshopWindow(instanceId: string, projectType: "mod" | "resourcepack" | "shader"): Promise<void> {
+  /** `world` is the world folder a data pack goes into. */
+  async openWorkshopWindow(instanceId: string, projectType: "mod" | "resourcepack" | "shader" | "datapack", world?: string): Promise<void> {
     try {
-      await invoke("open_instance_workshop_window", { instanceId, projectType });
+      await invoke("open_instance_workshop_window", { instanceId, projectType, world: world ?? null });
     } catch (err) {
       console.error("open_instance_workshop_window failed:", err);
       toast(toUserMessage(err, dictionaries[currentLanguage()].errorCodes.E_WORKSHOP_WINDOW_FAILED), "error");
@@ -162,12 +163,14 @@ export const workshopService = {
   async executeInstallPlan(
     instanceId: string,
     projectType: string,
-    itemsToDownload: InstallPlanItem[]
+    itemsToDownload: InstallPlanItem[],
+    world?: string,
   ): Promise<number> {
     return await invoke<number>("workshop_execute_install_plan", {
       instanceId,
       projectType,
       itemsToDownload,
+      world: world ?? null,
     });
   },
 
@@ -195,7 +198,8 @@ export const workshopService = {
       targetVersion,
       targetLoader,
       targetLoaderVersion,
-      plan,
+      // Rust names this argument `_untrusted_plan`, which Tauri exposes as `untrustedPlan`.
+      untrustedPlan: plan,
     });
   },
 };

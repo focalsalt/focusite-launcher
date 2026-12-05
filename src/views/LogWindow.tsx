@@ -82,7 +82,7 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
     <div className="flex items-start gap-2 hover:bg-white/[0.03] px-1 py-0.5 rounded transition-colors group [content-visibility:auto] [contain-intrinsic-size:auto_18px]">
       {withMeta && (
         <>
-          <span className="text-slate-400 select-none shrink-0 w-16">
+          <span className="text-slate-400 select-none shrink-0 w-24 whitespace-nowrap">
             {new Date(log.timestamp).toLocaleTimeString(language)}
           </span>
           <span className={cn("text-3xs px-1 rounded border uppercase select-none shrink-0", tagColor)}>

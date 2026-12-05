@@ -128,19 +128,34 @@ fn build_facets(
     }
     let mut facets = vec![format!("[\"project_type:{}\"]", project_type)];
 
-    if let Some(gv) = game_version.map(str::trim).filter(|v| !v.is_empty()) {
+    // Several versions arrive comma-separated and form one OR group.
+    let mut versions = Vec::new();
+    for gv in game_version.unwrap_or("").split(',').map(str::trim).filter(|v| !v.is_empty()) {
         if !is_safe_token(gv) {
             return Err(bad("game version"));
         }
-        facets.push(format!("[\"versions:{}\"]", gv));
+        versions.push(format!("\"versions:{}\"", gv));
+    }
+    if !versions.is_empty() {
+        facets.push(format!("[{}]", versions.join(",")));
     }
 
-    // Each selected category is its own facet group, i.e. AND semantics like the website.
+    // Each selected category is its own facet group (AND, like the website); loaders
+    // share one group (OR).
+    const SEARCH_LOADERS: [&str; 8] = ["canvas", "iris", "optifine", "vanilla", "fabric", "forge", "neoforge", "quilt"];
+    let mut loaders = Vec::new();
     for cat in &filters.categories {
         if !is_safe_token(cat) {
             return Err(bad("category"));
         }
-        facets.push(format!("[\"categories:{}\"]", cat));
+        if SEARCH_LOADERS.contains(&cat.as_str()) {
+            loaders.push(format!("\"categories:{}\"", cat));
+        } else {
+            facets.push(format!("[\"categories:{}\"]", cat));
+        }
+    }
+    if !loaders.is_empty() {
+        facets.push(format!("[{}]", loaders.join(",")));
     }
 
     match filters.environment.as_deref() {
@@ -263,6 +278,8 @@ pub async fn list_categories(
         project_type: String,
         header: String,
     }
+    // Datapacks have no tags of their own; the site offers the mod ones.
+    let project_type = if project_type == "datapack" { "mod" } else { project_type };
     let raw: Vec<Raw> = get_json(client.get(format!("{}/tag/category", MODRINTH_API_BASE))).await?;
     Ok(raw
         .into_iter()

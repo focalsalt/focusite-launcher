@@ -7,9 +7,10 @@ import { workshopService, InstallPlan, InstallPlanItem } from "@/services/worksh
 /** Resolves the dependencies of the selected projects, then installs the confirmed plan. */
 export function useInstallPlan(
   instanceId: string,
-  projectType: "mod" | "resourcepack" | "shader",
+  projectType: "mod" | "resourcepack" | "shader" | "datapack",
   selected: Map<string, { versionId: string }>,
-  onInstalled: () => void
+  onInstalled: () => void,
+  world?: string,
 ) {
   const { t } = useI18n();
   const [planDialogOpen, setPlanDialogOpen] = useState<boolean>(false);
@@ -35,7 +36,7 @@ export function useInstallPlan(
     if (!instanceId) return;
     setIsInstalling(true);
     try {
-      const count = await workshopService.executeInstallPlan(instanceId, projectType, finalItems);
+      const count = await workshopService.executeInstallPlan(instanceId, projectType, finalItems, world);
       setPlanDialogOpen(false);
       onInstalled();
       toast(t.workshopWin.installedCount(count), "success");

@@ -406,10 +406,13 @@ fn move_instances(old: &std::path::Path, new: &std::path::Path) -> Result<(), St
         .map_err(super::ctx("E_INSTANCE_FOLDER_UNREADABLE"))?
         .flatten()
         .collect();
+    // Held until every move is done, so no instance starts or changes while its folder is on the way.
+    let mut _leases = Vec::with_capacity(entries.len());
     for entry in &entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        if super::instance::is_instance_busy(&name) {
-            return Err(format!("E_MOVE_INSTANCE_BUSY: {name}"));
+        match super::instance::acquire_lease(&name, focusite_core::lease::Purpose::Other("move")) {
+            Ok(lease) => _leases.push(lease),
+            Err(_) => return Err(format!("E_MOVE_INSTANCE_BUSY: {name}")),
         }
         if new.join(&name).exists() {
             return Err(format!("E_MOVE_NAME_TAKEN: {name}"));

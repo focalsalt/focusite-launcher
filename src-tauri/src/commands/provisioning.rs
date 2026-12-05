@@ -1,9 +1,7 @@
 //! Automated pre-launch provisioning engine: manifests, client jar, libraries, assets, and Mojang JRE.
 
 use super::ui_language::tr;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use focusite_cas::CasManager;
 use focusite_core::java::{
@@ -23,18 +21,7 @@ use tokio::io::AsyncBufReadExt;
 use tracing::info;
 
 use super::instance::InstanceDiskConfig;
-
-/// Set of instance IDs currently undergoing provisioning
-static PROVISIONING_INSTANCES: LazyLock<Arc<Mutex<HashSet<String>>>> =
-    LazyLock::new(|| Arc::new(Mutex::new(HashSet::new())));
-
-/// Checks if an instance is currently undergoing provisioning
-pub fn is_instance_provisioning(instance_id: &str) -> bool {
-    PROVISIONING_INSTANCES
-        .lock()
-        .map(|s| s.contains(instance_id))
-        .unwrap_or(false)
-}
+use focusite_core::lease::Lease;
 
 /// Profile directory id of a loader instance: written by `install_meta_loader` (Fabric/Quilt) or by the
 /// official installer (Forge/NeoForge; id format unverified against every release line).
@@ -131,16 +118,6 @@ async fn run_forge_installer(
     }
 }
 
-struct ProvisioningGuard(String);
-
-impl Drop for ProvisioningGuard {
-    fn drop(&mut self) {
-        if let Ok(mut s) = PROVISIONING_INSTANCES.lock() {
-            s.remove(&self.0);
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct InstanceProvisionProgressPayload {
     pub instance_id: String,
@@ -229,15 +206,9 @@ pub async fn ensure_instance_provisioned(
     app: &AppHandle,
     instance_id: &str,
     instance_config: &InstanceDiskConfig,
+    // The caller already holds the instance; taking it here would make a launch refuse itself.
+    _lease: &Lease,
 ) -> Result<PathBuf, String> {
-    {
-        let mut s = PROVISIONING_INSTANCES.lock().map_err(|e| e.to_string())?;
-        if s.contains(instance_id) {
-            return Err("E_ALREADY_INSTALLING".into());
-        }
-        s.insert(instance_id.to_string());
-    }
-    let _guard = ProvisioningGuard(instance_id.to_string());
     let app_data = super::get_app_data_dir();
     let versions_dir = app_data.join("versions");
     let libraries_dir = app_data.join("libraries");
@@ -765,16 +736,21 @@ mod tests {
     }
 
     #[test]
-    fn test_provisioning_guard_lifecycle() {
-        assert!(!is_instance_provisioning("test_inst"));
-        {
-            let mut s = PROVISIONING_INSTANCES.lock().unwrap();
-            s.insert("test_inst".into());
-        }
-        assert!(is_instance_provisioning("test_inst"));
-        {
-            let _guard = ProvisioningGuard("test_inst".into());
-        }
-        assert!(!is_instance_provisioning("test_inst"));
+    fn provisioning_lease_refuses_others_with_the_matching_code_until_dropped() {
+        use super::super::instance::{acquire_lease, is_instance_busy};
+        use focusite_core::lease::Purpose;
+        let id = "lease-test-provisioning";
+        assert!(!is_instance_busy(id));
+        let lease = acquire_lease(id, Purpose::Provisioning).unwrap();
+        assert!(is_instance_busy(id));
+        assert_eq!(acquire_lease(id, Purpose::Launching).err().as_deref(), Some("E_ALREADY_INSTALLING"));
+        lease.set_purpose(Purpose::Running);
+        assert_eq!(acquire_lease(id, Purpose::Launching).err().as_deref(), Some("E_ALREADY_RUNNING"));
+        lease.set_purpose(Purpose::Launching);
+        assert_eq!(acquire_lease(id, Purpose::Provisioning).err().as_deref(), Some("E_ALREADY_LAUNCHING"));
+        lease.set_purpose(Purpose::Other("rename"));
+        assert_eq!(acquire_lease(id, Purpose::Launching).err().as_deref(), Some("E_INSTANCE_BUSY"));
+        drop(lease);
+        assert!(!is_instance_busy(id));
     }
 }

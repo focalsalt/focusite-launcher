@@ -11,8 +11,8 @@ interface ScrollAreaProps extends React.HTMLAttributes<HTMLDivElement> {
   className?: string;
   viewportClassName?: string;
   viewportRef?: React.RefObject<HTMLDivElement | null>;
-  /** Fade the top/bottom edges while more content lies beyond them. Defaults to true. */
-  fadeEdges?: boolean;
+  /** Fade the edges while more content lies beyond them: `true` both, `"bottom"` only the lower one. Defaults to true. */
+  fadeEdges?: boolean | "bottom";
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
 }
 
@@ -171,11 +171,13 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(
 
     // Soft fade where content continues beyond the viewport edge.
     const FADE_PX = 28;
+    const useTop = fadeEdges === true && fadeTop;
+    const useBottom = !!fadeEdges && fadeBottom;
     const edgeMask = `linear-gradient(to bottom, ${
-      fadeTop ? "transparent 0" : "black 0"
-    }, black ${fadeTop ? FADE_PX : 0}px, black calc(100% - ${
-      fadeBottom ? FADE_PX : 0
-    }px), ${fadeBottom ? "transparent 100%" : "black 100%"})`;
+      useTop ? "transparent 0" : "black 0"
+    }, black ${useTop ? FADE_PX : 0}px, black calc(100% - ${
+      useBottom ? FADE_PX : 0
+    }px), ${useBottom ? "transparent 100%" : "black 100%"})`;
 
     return (
       <div
@@ -196,7 +198,7 @@ export const ScrollArea = React.forwardRef<HTMLDivElement, ScrollAreaProps>(
           style={{
             scrollbarWidth: "none",
             msOverflowStyle: "none",
-            ...(fadeEdges && (fadeTop || fadeBottom)
+            ...(useTop || useBottom
               ? {
                   maskImage: edgeMask,
                   WebkitMaskImage: edgeMask,
