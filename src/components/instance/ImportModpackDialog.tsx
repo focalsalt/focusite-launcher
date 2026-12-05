@@ -77,17 +77,19 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
   const [job, dispatchJob] = useReducer(jobReducer, initialJob);
   const { isImporting, progress, cancelling, result: importResult, missingMods } = job;
   const [{ inspection, error: inspectError, isInspecting }, dispatchInspection] = useReducer(inspectionReducer, initialInspection);
-  const [{ sort, gameVersion, picked }, dispatchFilter] = useReducer(filtersReducer, initialFilters);
+  const [gameVersions, setGameVersions] = useState<Set<string>>(new Set());
+  const [{ sort, picked }, dispatchFilter] = useReducer(filtersReducer, initialFilters);
   const [categories, setCategories] = useState<WorkshopCategory[]>([]);
   const { manifest } = useVersionManifest(isOpen);
   const mcVersions = useMemo(
     () => (manifest?.versions ?? []).filter((v) => v.type === "release").map((v) => v.id),
     [manifest],
   );
+  const allVersions = useMemo(() => (manifest?.versions ?? []).map((v) => v.id), [manifest]);
   const activeId = activeProject?.id;
   const { detail, versions, versionId, setVersionId, isLoading: isLoadingDetail } = useProjectDetail(
     activeId,
-    gameVersion,
+    gameVersions.size === 1 ? [...gameVersions][0] : "",
     undefined,
     activeId && selectedProject?.id === activeId ? selectedVersion?.id : undefined,
     (v) => v.filename.endsWith(".mrpack"),
@@ -156,7 +158,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
     setIsSearching(true);
     try {
       setOnlineResults(
-        await workshopService.searchProjects(query, "modpack", gameVersion || undefined, undefined, 0, 30, {
+        await workshopService.searchProjects(query, "modpack", [...gameVersions].join(",") || undefined, undefined, 0, 30, {
           categories: [...picked],
           sort,
         }),
@@ -172,7 +174,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
   useEffect(() => {
     if (isOpen && source === "online") void searchOnline(onlineQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, source, sort, gameVersion, picked]);
+  }, [isOpen, source, sort, gameVersions, picked]);
 
   useEffect(() => {
     if (!isOpen || source !== "online" || categories.length > 0) return;
@@ -328,8 +330,11 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
     );
   }
 
-  const hasActiveFilters = picked.size > 0 || sort !== "relevance" || gameVersion !== "";
-  const resetFilters = () => dispatchFilter({ type: "reset", gameVersion: "" });
+  const hasActiveFilters = picked.size > 0 || sort !== "relevance" || gameVersions.size > 0;
+  const resetFilters = () => {
+    dispatchFilter({ type: "reset", gameVersion: "" });
+    setGameVersions(new Set());
+  };
 
   // Import picker: fixed-height layout so the list scrolls and the footer is always reachable.
   return (
@@ -485,9 +490,10 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
                 <FilterSidebar
                   sort={sort}
                   onSort={(sort) => dispatchFilter({ type: "sort", sort })}
-                  gameVersion={gameVersion}
-                  onGameVersion={(gameVersion) => dispatchFilter({ type: "gameVersion", gameVersion })}
+                  gameVersions={gameVersions}
+                  onGameVersions={setGameVersions}
                   mcVersions={mcVersions}
+                  allVersions={allVersions}
                   categories={categories}
                   picked={picked}
                   onToggleCategory={toggleCategory}

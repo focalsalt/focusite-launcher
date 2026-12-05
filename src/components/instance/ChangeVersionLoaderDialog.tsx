@@ -139,6 +139,12 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
   // Vanilla has no mods to port and Custom has no Modrinth metadata, so neither needs a compatibility check.
   const skipCheck = targetLoader === "Vanilla" || targetLoader === "Custom";
 
+  // Applying the instance's current version, loader and loader version would change nothing.
+  const unchanged =
+    effectiveVersion === instance.version &&
+    targetLoader === (instance.loader || "Vanilla") &&
+    (targetLoader === "Vanilla" || targetLoaderVersion.trim() === (instance.loaderVersion || ""));
+
   const runMigration = async (plan: MigrationPlan) => {
     setIsMigrating(true);
     try {
@@ -253,6 +259,10 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
             </p>
           )}
 
+          {unchanged && !needsLoaderVersion && (
+            <p className="text-2xs text-slate-400">{t.changeVer.noChange}</p>
+          )}
+
           {/* 遷移評估報告 */}
           {migrationPlan && (
             <ScrollArea className="max-h-[35vh] pr-2 -mr-2">
@@ -337,7 +347,7 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
           <Button
             size="sm"
             onClick={handleApply}
-            disabled={isPlanning || isMigrating || needsLoaderVersion}
+            disabled={isPlanning || isMigrating || needsLoaderVersion || unchanged}
             className="bg-brand hover:bg-brand-hover text-on-solid"
           >
             {isMigrating || isPlanning ? (

@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { instanceService } from "@/services/instanceService";
 import { FolderOpen, Layers, Palette, ShoppingBag } from "lucide-react";
+import { SelectButton, SelectionBar, useFileSelection } from "./SelectionBar";
 import { workshopService } from "@/services/workshopService";
 import type { MinecraftInstance, PackFileInfo, VersionCapabilities } from "@/types/navigation";
 import { FramelessEmptyState, tabContentVariants, PackItem } from "./shared";
@@ -18,13 +19,29 @@ interface PacksTabProps {
   resourceShaderTab: "packs" | "shaders";
   resourceShaderDir: number;
   handleResourceShaderChange: (tab: "packs" | "shaders") => void;
+  onBulkDelete: (kind: "resourcepacks" | "shaderpacks", filenames: string[]) => Promise<void>;
+  onTogglePack: (kind: "resourcepacks" | "shaderpacks", filename: string, enabled: boolean) => void | Promise<void>;
   tabDirection: number;
   ref?: React.Ref<HTMLDivElement>;
 }
 
-export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepacks, shaderpacks, resourceShaderTab, resourceShaderDir, handleResourceShaderChange, tabDirection, ref }: PacksTabProps) => {
+export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepacks, shaderpacks, resourceShaderTab, resourceShaderDir, handleResourceShaderChange, onBulkDelete, onTogglePack, tabDirection, ref }: PacksTabProps) => {
   const pill = useSlidingIndicator(resourceShaderTab);
   const { t } = useI18n();
+  const sel = useFileSelection();
+  const kind = caps.supportsShaderpacks && resourceShaderTab === "shaders" ? "shaderpacks" : "resourcepacks";
+  const shown = kind === "shaderpacks" ? shaderpacks : resourcepacks;
+  // Ticks belong to one list: leaving it drops them.
+  useEffect(() => sel.stop(), [kind, sel.stop]);
+  const act = async (run: (names: string[]) => void | Promise<void>) => {
+    await run([...sel.selected]);
+    sel.stop();
+  };
+  const onToggleResource = (name: string, on: boolean) => void onTogglePack("resourcepacks", name, on);
+  const onToggleShader = (name: string, on: boolean) => void onTogglePack("shaderpacks", name, on);
+  const selectButton = (
+    <SelectButton selecting={sel.selecting} hasItems={shown.length > 0} onStart={sel.start} onStop={sel.stop} />
+  );
 
   return (
               <motion.div
@@ -52,6 +69,8 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                             : t.packs.descResource}
                         </p>
                       </div>
+                      <div className="flex items-center gap-2">
+                      {selectButton}
                       <Button
                         variant="outline"
                         size="sm"
@@ -66,6 +85,7 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                         <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
                         {t.packs.openFolder(caps.packFolderKind === "texturepacks" ? "texturepacks" : "resourcepacks")}
                       </Button>
+                      </div>
                     </div>
 
                     {resourcepacks.length === 0 ? (
@@ -77,7 +97,7 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                     ) : (
                       <div className="space-y-1.5">
                         {resourcepacks.map((pack) => (
-                          <PackItem key={pack.filename} pack={pack} icon={Palette} />
+                          <PackItem key={pack.filename} pack={pack} icon={Palette} onToggle={onToggleResource} select={sel.selecting ? { checked: sel.selected.has(pack.filename), onToggle: () => sel.toggle(pack.filename) } : undefined} />
                         ))}
                       </div>
                     )}
@@ -120,6 +140,7 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                       </div>
 
                       <div className="flex items-center gap-2">
+                        {selectButton}
                         {resourceShaderTab === "packs" ? (
                           <>
                             <Button
@@ -189,7 +210,7 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                           ) : (
                             <div className="space-y-1.5">
                               {resourcepacks.map((pack) => (
-                                <PackItem key={pack.filename} pack={pack} icon={Palette} />
+                                <PackItem key={pack.filename} pack={pack} icon={Palette} onToggle={onToggleResource} select={sel.selecting ? { checked: sel.selected.has(pack.filename), onToggle: () => sel.toggle(pack.filename) } : undefined} />
                               ))}
                             </div>
                           )}
@@ -213,7 +234,7 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                           ) : (
                             <div className="space-y-1.5">
                               {shaderpacks.map((pack) => (
-                                <PackItem key={pack.filename} pack={pack} icon={Layers} />
+                                <PackItem key={pack.filename} pack={pack} icon={Layers} onToggle={onToggleShader} select={sel.selecting ? { checked: sel.selected.has(pack.filename), onToggle: () => sel.toggle(pack.filename) } : undefined} />
                               ))}
                             </div>
                           )}
@@ -222,6 +243,14 @@ export const PacksTab: React.FC<PacksTabProps> = ({ instance, caps, resourcepack
                     </AnimatePresence>
                   </>
                 )}
+                <SelectionBar
+                    open={sel.selecting}
+                    count={sel.selected.size}
+                    total={shown.length}
+                    onSelectAll={(all) => sel.setAll(all ? shown.map((p) => p.filename) : [])}
+                    onCancel={sel.stop}
+                    onDelete={() => act((names) => onBulkDelete(kind, names))}
+                />
               </motion.div>
   );
 };

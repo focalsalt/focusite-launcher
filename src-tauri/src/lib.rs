@@ -286,6 +286,8 @@ pub fn run() {
             commands::instance::list_instance_coremods,
             commands::mod_side::get_mod_sides,
             commands::instance::toggle_coremod_state,
+            commands::instance::delete_instance_files,
+            commands::instance::toggle_pack_state,
             commands::instance::list_instance_resourcepacks,
             commands::instance::list_instance_shaderpacks,
             commands::instance::list_instance_screenshots,

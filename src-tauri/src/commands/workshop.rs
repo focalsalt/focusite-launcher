@@ -86,10 +86,18 @@ pub fn get_instance_workshop_window_label(instance_id: &str, project_type: &str)
 pub async fn open_instance_workshop_window(
     app: AppHandle,
     instance_id: String,
-    project_type: String, // "mod" | "resourcepack" | "shader"
+    project_type: String, // "mod" | "resourcepack" | "shader" | "datapack"
+    world: Option<String>, // the world a data pack is installed into
 ) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    let win_label = get_instance_workshop_window_label(&instance_id, &project_type);
+    let mut win_label = get_instance_workshop_window_label(&instance_id, &project_type);
+    if let Some(w) = world.as_deref() {
+        // Each world gets its own window; the name also has to be a valid world folder.
+        focusite_core::world::world_datapacks_dir(&get_instances_dir().join(&instance_id), w)
+            .map_err(super::ctx("E_DATAPACKS_FOLDER_MISSING"))?;
+        let hash = format!("{:x}", Sha1::digest(w.as_bytes()));
+        win_label = format!("{}-{}", win_label, &hash[..8]);
+    }
 
     if let Some(existing) = app.get_webview_window(&win_label) {
         let _ = existing.show();
@@ -113,12 +121,14 @@ pub async fn open_instance_workshop_window(
     let type_label = match project_type.as_str() {
         "resourcepack" => tr!("材質包工作坊", "Resource Pack Workshop"),
         "shader" => tr!("光影包工作坊", "Shader Workshop"),
+        "datapack" => tr!("資料包工作坊", "Datapack Workshop"),
         _ => tr!("模組工作坊", "Mod Workshop"),
     };
 
+    let encoded_world = url::form_urlencoded::byte_serialize(world.as_deref().unwrap_or("").as_bytes()).collect::<String>();
     let url_str = format!(
-        "index.html#/workshop?instanceId={}&type={}",
-        encoded_id, encoded_type
+        "index.html#/workshop?instanceId={}&type={}&world={}",
+        encoded_id, encoded_type, encoded_world
     );
 
     // Open at the main window's current size.
@@ -236,17 +246,20 @@ pub async fn workshop_execute_install_plan(
     instance_id: String,
     project_type: String,
     items_to_download: Vec<focusite_modpacks::workshop::InstallPlanItem>,
+    world: Option<String>,
 ) -> Result<usize, String> {
     validate_safe_id(&instance_id)?;
-    if is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    // Adding files is allowed while the game runs; the game only reads them at startup.
     let inst_dir = get_instances_dir().join(&instance_id);
     let mc_dir = inst_dir.join("minecraft");
 
     let target_dir = match project_type.as_str() {
         "resourcepack" => mc_dir.join("resourcepacks"),
         "shader" => mc_dir.join("shaderpacks"),
+        "datapack" => {
+            let w = world.as_deref().ok_or("E_DATAPACKS_FOLDER_MISSING")?;
+            focusite_core::world::world_datapacks_dir(&inst_dir, w).map_err(super::ctx("E_DATAPACKS_FOLDER_MISSING"))?
+        }
         _ => mc_dir.join("mods"),
     };
     std::fs::create_dir_all(&target_dir).map_err(super::ctx("E_TARGET_FOLDER_CREATE_FAILED"))?;
@@ -436,9 +449,7 @@ pub async fn instance_execute_stack_migration(
     _untrusted_plan: MigrationPlan,
 ) -> Result<super::instance::InstanceSummaryDto, String> {
     validate_safe_id(&instance_id)?;
-    if is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("migration"))?;
     validate_migration_target(&target_version, &target_loader, target_loader_version.as_deref())?;
     let inst_dir = get_instances_dir().join(&instance_id);
     let cfg = read_instance_config(&inst_dir).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
