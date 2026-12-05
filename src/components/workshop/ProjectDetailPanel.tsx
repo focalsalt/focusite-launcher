@@ -146,7 +146,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
             {current && (
               <p className="truncate font-mono text-3xs text-slate-400">
                 {current.game_versions.slice(-4).join(", ")}
-                {current.loaders.length > 0 && ` · ${current.loaders.join(", ")}`}
+                {projectType !== "datapack" && current.loaders.length > 0 && ` · ${current.loaders.join(", ")}`}
               </p>
             )}
             {current && warnGameVersion && !current.game_versions.includes(warnGameVersion) && (
@@ -183,7 +183,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
               <div className="col-span-2 flex flex-wrap gap-1.5 pt-1">
                 {detail.categories.map((c) => (
                   <Badge key={c} variant="outline" className="border-white/10 px-1.5 py-0 text-3xs font-normal">
-                    {formatCategory(c)}
+                    {formatCategory(c, t.workshopTags.tags)}
                   </Badge>
                 ))}
               </div>

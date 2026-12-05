@@ -1,8 +1,9 @@
-import React, { useMemo } from "react";
-import { RotateCcw } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Check, RotateCcw } from "lucide-react";
 import { motion } from "motion/react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MultiSelect } from "@/components/ui/multi-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { WorkshopCategory, WorkshopSearchFilters } from "@/services/workshopService";
 import { formatCategory } from "@/lib/plainMarkdown";
@@ -12,16 +13,27 @@ import { cn } from "@/lib/utils";
 export type Sort = NonNullable<WorkshopSearchFilters["sort"]>;
 export type Env = NonNullable<WorkshopSearchFilters["environment"]>;
 
-/** Select cannot hold an empty value, so "any" travels as this sentinel. */
-const ANY = "__any__";
+/** Group and item order of the Modrinth website; anything unlisted keeps the API order after these. */
+const HEADER_ORDER = ["loaders", "categories", "features", "resolutions", "performance impact"];
+const ITEM_ORDER: Record<string, string[]> = {
+  resolutions: ["8x-", "16x", "32x", "48x", "64x", "128x", "256x", "512x+"],
+  "performance impact": ["potato", "low", "medium", "high", "screenshot"],
+};
+const rank = (list: string[], key: string) => {
+  const i = list.indexOf(key);
+  return i < 0 ? list.length : i;
+};
 
 interface FilterSidebarProps {
   sort: Sort;
   onSort: (s: Sort) => void;
-  /** Empty string means "any version". */
-  gameVersion: string;
-  onGameVersion: (v: string) => void;
+  /** Empty set means "any version". */
+  gameVersions: Set<string>;
+  onGameVersions: (v: Set<string>) => void;
+  /** Release versions, offered by default. */
   mcVersions: string[];
+  /** Every version including snapshots, offered when "show all versions" is ticked. */
+  allVersions: string[];
   /** Environment filter is shown only when a handler is given (mods). */
   env?: Env | null;
   onEnv?: (e: Env | null) => void;
@@ -37,9 +49,10 @@ interface FilterSidebarProps {
 export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   sort,
   onSort,
-  gameVersion,
-  onGameVersion,
+  gameVersions,
+  onGameVersions,
   mcVersions,
+  allVersions,
   env,
   onEnv,
   categories,
@@ -50,6 +63,12 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   className,
 }) => {
   const { t } = useI18n();
+  const [showAll, setShowAll] = useState(false);
+  const toggleShowAll = (on: boolean) => {
+    setShowAll(on);
+    // Hiding the snapshots must not leave them filtering invisibly.
+    if (!on) onGameVersions(new Set([...gameVersions].filter((v) => mcVersions.includes(v))));
+  };
 
   const sortOptions: [Sort, string][] = [
     ["relevance", t.workshopWin.sortRelevance],
@@ -67,7 +86,9 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   const grouped = useMemo(() => {
     const groups = new Map<string, WorkshopCategory[]>();
     categories.forEach((c) => groups.set(c.header, [...(groups.get(c.header) ?? []), c]));
-    return [...groups.entries()];
+    return [...groups.entries()]
+      .map(([h, items]) => [h, ITEM_ORDER[h] ? [...items].sort((a, b) => rank(ITEM_ORDER[h], a.name) - rank(ITEM_ORDER[h], b.name)) : items] as const)
+      .sort((a, b) => rank(HEADER_ORDER, a[0]) - rank(HEADER_ORDER, b[0]));
   }, [categories]);
 
   return (
@@ -106,20 +127,18 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="filter-version" className="text-xs font-semibold text-slate-300">{t.workshopWin.mcVersionLabel}</label>
-          <Select value={gameVersion || ANY} onValueChange={(v) => onGameVersion(v === ANY ? "" : v)}>
-            <SelectTrigger id="filter-version" className="h-8">
-              <SelectValue>{gameVersion || t.workshopWin.envAny}</SelectValue>
-            </SelectTrigger>
-            <SelectContent className="max-h-64">
-              <SelectItem value={ANY}>{t.workshopWin.envAny}</SelectItem>
-              {mcVersions.map((v) => (
-                <SelectItem key={v} value={v}>
-                  {v}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <span id="filter-version" className="text-xs font-semibold text-slate-300">{t.workshopWin.mcVersionLabel}</span>
+          <MultiSelect
+            labelledBy="filter-version"
+            placeholder={t.workshopWin.envAny}
+            options={(showAll ? allVersions : mcVersions).map((v) => ({ value: v, label: v }))}
+            value={gameVersions}
+            onChange={onGameVersions}
+          />
+          <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-2xs text-slate-400 hover:text-slate-200">
+            <Checkbox checked={showAll} onCheckedChange={toggleShowAll} />
+            {t.workshopWin.showAllVersions}
+          </label>
         </div>
 
         {onEnv && (
@@ -146,19 +165,39 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
         {grouped.map(([header, items]) => (
           <div role="group" aria-labelledby={`filter-${header}`} key={header} className="space-y-1.5">
             <span id={`filter-${header}`} className="text-xs font-semibold text-slate-300">
-              {header === "categories" ? t.workshopWin.categoriesLabel : formatCategory(header)}
+              {formatCategory(header, t.workshopTags.headers)}
             </span>
-            <div className="space-y-1">
-              {items.map((c) => (
-                <label
-                  key={c.name}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-1 py-0.5 text-xs text-slate-400 hover:text-slate-100"
-                >
-                  <Checkbox checked={picked.has(c.name)} onCheckedChange={() => onToggleCategory(c.name)} />
-                  <span>{formatCategory(c.name)}</span>
-                </label>
-              ))}
-            </div>
+            {header === "loaders" ? (
+              <MultiSelect
+                labelledBy={`filter-${header}`}
+                placeholder={t.workshopWin.envAny}
+                options={items.map((c) => ({ value: c.name, label: formatCategory(c.name, t.workshopTags.tags) }))}
+                value={new Set(items.filter((c) => picked.has(c.name)).map((c) => c.name))}
+                onChange={(next) => items.forEach((c) => next.has(c.name) !== picked.has(c.name) && onToggleCategory(c.name))}
+              />
+            ) : (
+              <div className="space-y-0.5">
+                {items.map((c) => {
+                  const on = picked.has(c.name);
+                  return (
+                    <button
+                      key={c.name}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={on}
+                      onClick={() => onToggleCategory(c.name)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-xs transition-colors",
+                        on ? "bg-brand/15 font-semibold text-brand-light" : "text-slate-400 hover:bg-white/5 hover:text-slate-100",
+                      )}
+                    >
+                      <span>{formatCategory(c.name, t.workshopTags.tags)}</span>
+                      {on && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
       </ScrollArea>

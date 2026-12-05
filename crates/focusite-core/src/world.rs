@@ -335,6 +335,18 @@ pub fn list_world_datapacks(instance_dir: &Path, folder_name: &str) -> Result<Ve
     Ok(out)
 }
 
+/// Whether a running game has this world open. The game keeps a byte-range lock on `session.lock`
+/// while a world is loaded, and on Windows that makes the file unreadable for everyone else.
+pub fn world_in_use(instance_dir: &Path, folder_name: &str) -> Result<bool, CoreError> {
+    use std::io::Read;
+    let lock = resolve_world_dir(instance_dir, folder_name)?.join("session.lock");
+    let Ok(mut file) = fs::File::open(&lock) else {
+        // shortcut: a missing file means never opened; a file that cannot be opened is treated as in use.
+        return Ok(lock.exists());
+    };
+    Ok(file.read_to_end(&mut Vec::new()).is_err())
+}
+
 /// Deletes one datapack (file or folder) from a world's `datapacks` folder.
 pub fn delete_world_datapack(instance_dir: &Path, folder_name: &str, pack_name: &str) -> Result<(), CoreError> {
     let trimmed = pack_name.trim();

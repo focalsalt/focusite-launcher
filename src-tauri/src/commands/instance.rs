@@ -8,11 +8,34 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
 use focusite_core::instance::{sanitize_folder_name, PackFolderKind, VersionCapabilities};
+use focusite_core::lease::{Busy, Lease, LeaseRegistry, Purpose};
+use std::sync::{Arc, LazyLock};
 
+static LEASES: LazyLock<Arc<LeaseRegistry>> = LazyLock::new(LeaseRegistry::new);
+
+/// Claims an instance for `purpose`; the error is the frontend code for whoever holds it.
+pub fn acquire_lease(instance_id: &str, purpose: Purpose) -> Result<Lease, String> {
+    LEASES.acquire(instance_id, purpose).map_err(|b| busy_code(purpose, b).to_string())
+}
+
+/// Launch and install requests are told what is in the way; an edit is only told the instance is busy.
+fn busy_code(requested: Purpose, busy: Busy) -> &'static str {
+    match (requested, busy.holder) {
+        (Purpose::Other(_), _) | (_, Purpose::Other(_)) => "E_INSTANCE_BUSY",
+        (_, Purpose::Running) => "E_ALREADY_RUNNING",
+        (_, Purpose::Launching) => "E_ALREADY_LAUNCHING",
+        (_, Purpose::Provisioning) => "E_ALREADY_INSTALLING",
+    }
+}
+
+/// Read-only: whether anything holds the instance right now. Claims nothing.
 pub fn is_instance_busy(instance_id: &str) -> bool {
-    super::launch::is_instance_running(instance_id)
-        || super::launch::is_instance_launching(instance_id)
-        ||super::provisioning::is_instance_provisioning(instance_id)
+    LEASES.holder(instance_id).is_some()
+}
+
+/// Read-only: whether the game itself is running (not just launching or being edited).
+pub fn is_game_running(instance_id: &str) -> bool {
+    LEASES.holder(instance_id) == Some(Purpose::Running)
 }
 
 pub fn default_min_memory() -> u32 {
@@ -156,6 +179,8 @@ pub struct PackFileDto {
     pub is_directory: bool,
     /// `pack.png` as a `data:` URI.
     pub icon: Option<String>,
+    /// A `.zip` renamed to `.zip.disabled` is hidden from the game; folders cannot be hidden this way and stay enabled.
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -670,9 +695,7 @@ pub fn rename_instance(
     rename_folder: bool,
 ) -> Result<InstanceSummaryDto, String> {
     validate_safe_id(&current_id)?;
-    if is_instance_busy(&current_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = acquire_lease(&current_id, Purpose::Other("rename"))?;
     if new_name.trim().is_empty() {
         return Err("E_NAME_EMPTY".into());
     }
@@ -686,6 +709,8 @@ pub fn rename_instance(
     let _cfg_lock = lock_configs();
     let mut config = read_instance_config(&current_dir)?;
 
+    // Holds the new id too, so nothing claims the target name before the folder is moved there.
+    let mut _target_lease = None;
     let target_dir = if rename_folder {
         let sanitized = sanitize_folder_name(&new_name);
         validate_safe_id(&sanitized)?;
@@ -696,6 +721,9 @@ pub fn rename_instance(
             while base_dir.join(&target_folder).exists() && target_folder != current_id {
                 target_folder = format!("{} ({})", sanitized, counter);
                 counter += 1;
+            }
+            if target_folder != current_id {
+                _target_lease = Some(acquire_lease(&target_folder, Purpose::Other("rename"))?);
             }
 
             let new_dir = base_dir.join(&target_folder);
@@ -736,9 +764,7 @@ pub fn update_instance_settings(
     custom_game_args: Option<Vec<String>>,
 ) -> Result<InstanceSummaryDto, String> {
     validate_safe_id(&instance_id)?;
-    if is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = acquire_lease(&instance_id, Purpose::Other("settings"))?;
     let inst_dir = get_instances_dir().join(&instance_id);
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
@@ -804,9 +830,7 @@ pub async fn duplicate_instance(
     new_name: Option<String>,
 ) -> Result<InstanceSummaryDto, String> {
     validate_safe_id(&source_id)?;
-    if is_instance_busy(&source_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = acquire_lease(&source_id, Purpose::Other("duplicate"))?;
     super::blocking(move || duplicate_instance_blocking(&source_id, new_name)).await
 }
 
@@ -873,9 +897,7 @@ fn copy_dir_recursive_with_hardlink(src: &Path, dst: &Path) -> Result<(), String
 #[tauri::command]
 pub async fn delete_instance(app_handle: AppHandle, id: String) -> Result<(), String> {
     validate_safe_id(&id)?;
-    if is_instance_busy(&id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = acquire_lease(&id, Purpose::Other("delete"))?;
 
     super::launch::clear_instance_log(&id);
 
@@ -1181,6 +1203,55 @@ pub fn list_instance_coremods(instance_id: String) -> Result<Vec<ModFileDto>, St
     scan_folder_mods(&coremods_dir)
 }
 
+/// Folder behind `mods`, `coremods`, `resourcepacks` or `shaderpacks`.
+fn instance_files_dir(instance_id: &str, kind: &str) -> Result<PathBuf, String> {
+    let base_dir = get_instances_dir().join(instance_id);
+    let mc_dir = base_dir.join("minecraft");
+    match kind {
+        "mods" | "coremods" | "shaderpacks" => Ok(mc_dir.join(kind)),
+        "resourcepacks" => {
+            let caps = VersionCapabilities::from_mc_version(&read_instance_config(&base_dir)?.version);
+            Ok(match caps.pack_folder_kind {
+                PackFolderKind::TexturePacks => mc_dir.join("texturepacks"),
+                _ => mc_dir.join("resourcepacks"),
+            })
+        }
+        _ => Err("E_FILE_KIND_INVALID".into()),
+    }
+}
+
+/// Switches a `.zip` resource pack or shader pack on or off by renaming it to `.zip.disabled`. Allowed while the game runs.
+#[tauri::command]
+pub fn toggle_pack_state(instance_id: String, kind: String, filename: String, enabled: bool) -> Result<(), String> {
+    validate_safe_id(&instance_id)?;
+    if kind != "resourcepacks" && kind != "shaderpacks" {
+        return Err("E_FILE_KIND_INVALID".into());
+    }
+    toggle_folder_mod_state(&instance_files_dir(&instance_id, &kind)?, &filename, enabled)
+}
+
+/// Permanently deletes the named entries of `mods`, `coremods`, `resourcepacks` or `shaderpacks`.
+/// Refused while the game runs: it has these files open. Every name is tried; the first failure is returned.
+#[tauri::command]
+pub fn delete_instance_files(instance_id: String, kind: String, filenames: Vec<String>) -> Result<(), String> {
+    validate_safe_id(&instance_id)?;
+    let _lease = acquire_lease(&instance_id, Purpose::Other("files"))?;
+    let dir = instance_files_dir(&instance_id, &kind)?;
+    let mut first_err = None;
+    for name in &filenames {
+        validate_safe_filename(name)?;
+        let path = dir.join(name);
+        let result = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+        if let Err(e) = result {
+            // A name that is already gone counts as deleted.
+            if e.kind() != std::io::ErrorKind::NotFound && first_err.is_none() {
+                first_err = Some(format!("E_FILE_DELETE_FAILED: {}: {}", name, e));
+            }
+        }
+    }
+    first_err.map_or(Ok(()), Err)
+}
+
 fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
     if !folder_path.exists() {
         return Ok(Vec::new());
@@ -1195,7 +1266,8 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
             .map(|f| f.to_string_lossy().to_string())
             .unwrap_or_default();
         if path.is_file() {
-            let is_zip = filename.ends_with(".zip");
+            let enabled = !filename.ends_with(".disabled");
+            let is_zip = filename.strip_suffix(".disabled").unwrap_or(&filename).ends_with(".zip");
             if is_zip {
                 let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let icon = focusite_core::mod_side::read_pack_icon(&path);
@@ -1204,6 +1276,7 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
                     size_bytes: size,
                     is_directory: false,
                     icon,
+                    enabled,
                 });
             }
         } else if path.is_dir() {
@@ -1213,6 +1286,7 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
                 size_bytes: 0,
                 is_directory: true,
                 icon,
+                enabled: true,
             });
         }
     }

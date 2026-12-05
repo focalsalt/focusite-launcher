@@ -29,9 +29,7 @@ pub fn save_instance_servers_cmd(
     servers: Vec<ServerEntry>,
 ) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    if super::instance::is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("servers"))?;
     let path = resolve_servers_dat_path(&instance_id)?;
     write_servers_dat(&path, &servers).map_err(super::ctx("E_SERVERS_SAVE_FAILED"))
 }

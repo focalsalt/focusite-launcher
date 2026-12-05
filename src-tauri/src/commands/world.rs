@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use tauri::command;
 use focusite_core::world::{
     backup_world, delete_world, delete_world_datapack, list_instance_worlds, list_world_datapacks,
-    rename_world, world_datapacks_dir, DatapackEntry, WorldSummary,
+    rename_world, world_datapacks_dir, world_in_use, DatapackEntry, WorldSummary,
 };
 use super::instance::{get_instances_dir, validate_safe_id};
 
@@ -32,9 +32,7 @@ pub fn rename_instance_world_cmd(
     new_name: String,
 ) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    if super::instance::is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?;
     let instance_dir = get_instances_dir().join(&instance_id);
     rename_world(&instance_dir, &folder_name, &new_name).map_err(super::ctx("E_WORLD_RENAME_FAILED"))
 }
@@ -46,9 +44,7 @@ pub async fn delete_instance_world_cmd(instance_id: String, folder_name: String)
 
 fn delete_world_blocking(instance_id: String, folder_name: String) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    if super::instance::is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?;
     let instance_dir = get_instances_dir().join(&instance_id);
     delete_world(&instance_dir, &folder_name).map_err(super::ctx("E_WORLD_DELETE_FAILED"))
 }
@@ -64,9 +60,7 @@ pub async fn backup_instance_world_cmd(
 
 fn backup_world_blocking(instance_id: String, folder_name: String, target_zip_path: String) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    if super::instance::is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?;
 
     let trimmed_path = target_zip_path.trim();
     if trimmed_path.is_empty() {
@@ -112,10 +106,16 @@ pub async fn delete_world_datapack_cmd(
 ) -> Result<(), String> {
     super::blocking(move || {
         validate_safe_id(&instance_id)?;
-        if super::instance::is_instance_busy(&instance_id) {
-            return Err("E_INSTANCE_BUSY".into());
-        }
         let instance_dir = get_instances_dir().join(&instance_id);
+        // While the game runs only the world it has open is off limits; no lease, since the game holds it.
+        let _lease = if super::instance::is_game_running(&instance_id) {
+            if world_in_use(&instance_dir, &folder_name).map_err(super::ctx("E_DATAPACK_DELETE_FAILED"))? {
+                return Err("E_WORLD_IN_USE".into());
+            }
+            None
+        } else {
+            Some(super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?)
+        };
         delete_world_datapack(&instance_dir, &folder_name, &pack_name).map_err(super::ctx("E_DATAPACK_DELETE_FAILED"))
     })
     .await

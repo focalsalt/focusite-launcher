@@ -39,6 +39,8 @@ export interface PackFileInfo {
   filename: string;
   sizeBytes: number;
   isDirectory: boolean;
+  /** False for a `.zip` renamed to `.zip.disabled`; absent where packs cannot be switched. */
+  enabled?: boolean;
   /** `data:` URI of the pack's `pack.png`. */
   icon?: string | null;
   size?: number;

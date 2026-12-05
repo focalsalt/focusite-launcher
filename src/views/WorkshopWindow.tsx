@@ -28,7 +28,7 @@ import { toast } from "@/lib/toast";
 import { revealCurrentWindow } from "@/lib/tauriWindow";
 import { useI18n } from "@/i18n";
 
-type ProjectType = "mod" | "resourcepack" | "shader";
+type ProjectType = "mod" | "resourcepack" | "shader" | "datapack";
 
 interface SelectedEntry {
   versionId: string;
@@ -49,13 +49,20 @@ function readParam(key: string): string {
   }
 }
 
+// Modrinth treats loaders as search categories, so they ride the category filter.
+const loaderGroup = (names: string[]): WorkshopCategory[] => names.map((name) => ({ name, header: "loaders" }));
+const SHADER_LOADERS = loaderGroup(["canvas", "iris", "optifine", "vanilla"]);
+const MOD_LOADERS = loaderGroup(["fabric", "forge", "neoforge", "quilt"]);
+
 export const WorkshopWindow: React.FC = () => {
   const { t } = useI18n();
   const [instanceId] = useState<string>(() => readParam("instanceId"));
   const [projectType] = useState<ProjectType>(() => {
     const v = readParam("type");
-    return v === "resourcepack" || v === "shader" ? v : "mod";
+    return v === "resourcepack" || v === "shader" || v === "datapack" ? v : "mod";
   });
+  // The world a data pack is installed into.
+  const [world] = useState<string>(() => readParam("world"));
 
   const [instance, setInstance] = useState<MinecraftInstance | null>(null);
   const [instanceReady, setInstanceReady] = useState<boolean>(!instanceId);
@@ -63,7 +70,8 @@ export const WorkshopWindow: React.FC = () => {
   // Filters
   const [queryInput, setQueryInput] = useState<string>("");
   const [query, setQuery] = useState<string>("");
-  const [{ sort, env, gameVersion, picked }, dispatchFilter] = useReducer(filtersReducer, initialFilters);
+  const [gameVersions, setGameVersions] = useState<Set<string>>(new Set());
+  const [{ sort, env, picked }, dispatchFilter] = useReducer(filtersReducer, initialFilters);
   const [categories, setCategories] = useState<WorkshopCategory[]>([]);
   const { manifest } = useVersionManifest(true);
 
@@ -82,35 +90,44 @@ export const WorkshopWindow: React.FC = () => {
 
   useEffect(() => {
     if (!instanceId) return;
+    // A re-run of this effect must not apply the defaults twice (the loader pick is a toggle).
+    let alive = true;
     instanceService
       .getInstance(instanceId)
       .then((inst) => {
-        if (!inst) return;
+        if (!inst || !alive) return;
         setInstance(inst);
-        // Default the version filter to the instance's own version.
-        if (inst.version !== "Custom") dispatchFilter({ type: "gameVersion", gameVersion: inst.version });
+        // Default the filters to the instance's own version and loader.
+        if (inst.version !== "Custom") setGameVersions(new Set([inst.version]));
+        const ld = String(inst.loader).toLowerCase();
+        if (projectType === "mod" && MOD_LOADERS.some((l) => l.name === ld)) dispatchFilter({ type: "toggleCategory", name: ld });
       })
       .catch((err) => toast(toUserMessage(err), "error"))
-      .finally(() => setInstanceReady(true));
-  }, [instanceId]);
+      .finally(() => alive && setInstanceReady(true));
+    return () => {
+      alive = false;
+    };
+  }, [instanceId, projectType]);
 
   useEffect(() => {
     workshopService
       .listCategories(projectType)
-      .then(setCategories)
+      .then((cats) => setCategories(projectType === "shader" ? [...SHADER_LOADERS, ...cats] : projectType === "mod" ? [...MOD_LOADERS, ...cats] : cats))
       .catch((err) => toast(toUserMessage(err), "error"));
   }, [projectType]);
 
   // Authors often leave game versions un-updated, so other versions stay selectable (with a warning).
   const instanceVersion = instance && instance.version !== "Custom" ? instance.version : undefined;
 
-  // Mods are always filtered by the instance's loader; other pack types have none.
+  // Installable versions follow the instance's loader; other pack types have none.
   const loader = projectType === "mod" && instance?.loader ? String(instance.loader) : undefined;
 
-  const mcVersions = useMemo(() => {
+  const { mcVersions, allVersions } = useMemo(() => {
+    const all = (manifest?.versions ?? []).map((v) => v.id);
     const ids = (manifest?.versions ?? []).filter((v) => v.type === "release").map((v) => v.id);
     if (instance && instance.version !== "Custom" && !ids.includes(instance.version)) ids.unshift(instance.version);
-    return ids;
+    if (instance && instance.version !== "Custom" && !all.includes(instance.version)) all.unshift(instance.version);
+    return { mcVersions: ids, allVersions: all };
   }, [manifest, instance]);
 
   const searchSeq = useRef(0);
@@ -122,8 +139,8 @@ export const WorkshopWindow: React.FC = () => {
         const results = await workshopService.searchProjects(
           query,
           projectType,
-          gameVersion || undefined,
-          loader,
+          [...gameVersions].join(",") || undefined,
+          undefined,
           offset,
           PAGE_SIZE,
           { categories: [...picked], environment: env ?? undefined, sort },
@@ -136,7 +153,7 @@ export const WorkshopWindow: React.FC = () => {
         toast(toUserMessage(err, t.workshopWin.searchFailed), "error");
       }
     },
-    [query, projectType, gameVersion, loader, picked, env, sort, t],
+    [query, projectType, gameVersions, picked, env, sort, t],
   );
 
   // Any filter change restarts the search from the first page.
@@ -148,10 +165,11 @@ export const WorkshopWindow: React.FC = () => {
   const activeId = activeProject?.id;
   const { detail, versions, versionId, setVersionId, isLoading: isLoadingDetail } = useProjectDetail(
     activeId,
-    gameVersion,
+    gameVersions.size === 1 ? [...gameVersions][0] : "",
     loader,
     activeId ? selected.get(activeId)?.versionId : undefined,
-    undefined,
+    // A project can also ship mod-loader files next to its data pack; only the data pack versions belong here.
+    projectType === "datapack" ? (v) => v.loaders.includes("datapack") : undefined,
     instanceVersion,
   );
 
@@ -187,20 +205,33 @@ export const WorkshopWindow: React.FC = () => {
     }
   };
 
-  const installFlow = useInstallPlan(instanceId, projectType, selected, () => setSelected(new Map()));
+  const installFlow = useInstallPlan(instanceId, projectType, selected, () => setSelected(new Map()), world || undefined);
 
   const typeName =
     projectType === "mod"
       ? t.workshop.filterMods
       : projectType === "resourcepack"
         ? t.workshop.filterResourcePacks
-        : t.workshopWin.typeShader;
+        : projectType === "datapack"
+          ? `${t.workshopWin.typeDatapack}${world ? ` · ${world}` : ""}`
+          : t.workshopWin.typeShader;
 
   const toggleCategory = (name: string) => dispatchFilter({ type: "toggleCategory", name });
 
   const defaultVersion = instance && instance.version !== "Custom" ? instance.version : "";
-  const hasActiveFilters = picked.size > 0 || env !== null || sort !== "relevance" || gameVersion !== defaultVersion;
-  const resetFilters = () => dispatchFilter({ type: "reset", gameVersion: defaultVersion });
+  const defaultLoader = projectType === "mod" && loader && MOD_LOADERS.some((l) => l.name === loader.toLowerCase()) ? loader.toLowerCase() : "";
+  const hasActiveFilters =
+    [...picked].some((n) => n !== defaultLoader) ||
+    (!!defaultLoader && !picked.has(defaultLoader)) ||
+    env !== null ||
+    sort !== "relevance" ||
+    gameVersions.size !== (defaultVersion ? 1 : 0) ||
+    (!!defaultVersion && !gameVersions.has(defaultVersion));
+  const resetFilters = () => {
+    dispatchFilter({ type: "reset", gameVersion: "" });
+    if (defaultLoader) dispatchFilter({ type: "toggleCategory", name: defaultLoader });
+    setGameVersions(new Set(defaultVersion ? [defaultVersion] : []));
+  };
 
   return (
     <div className="flex h-screen w-screen flex-col bg-canvas text-slate-100 select-none">
@@ -210,9 +241,10 @@ export const WorkshopWindow: React.FC = () => {
         <FilterSidebar
           sort={sort}
           onSort={(sort) => dispatchFilter({ type: "sort", sort })}
-          gameVersion={gameVersion}
-          onGameVersion={(gameVersion) => dispatchFilter({ type: "gameVersion", gameVersion })}
+          gameVersions={gameVersions}
+          onGameVersions={setGameVersions}
           mcVersions={mcVersions}
+          allVersions={allVersions}
           env={env}
           onEnv={projectType === "mod" ? (env) => dispatchFilter({ type: "env", env }) : undefined}
           categories={categories}

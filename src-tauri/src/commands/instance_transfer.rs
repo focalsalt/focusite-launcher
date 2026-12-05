@@ -16,7 +16,7 @@ use focusite_modpacks::ModpackError;
 
 use super::import_support::{ensure_free_space, JobSession, CANCELLED_MESSAGE, EXPORT_PROGRESS_EVENT};
 use super::instance::{
-    convert_disk_config_to_summary, get_instances_dir, is_instance_busy, new_disk_config, new_instance_config, read_instance_config,
+    convert_disk_config_to_summary, get_instances_dir, new_disk_config, new_instance_config, read_instance_config,
     unique_folder_name, update_instance_config, validate_safe_id, write_instance_config, InstanceDiskConfig,
     InstanceSummaryDto, INSTANCE_CONFIG_FILE,
 };
@@ -533,9 +533,8 @@ pub async fn export_instance(
     let session = JobSession::for_app(app, EXPORT_PROGRESS_EVENT, export_id);
     super::blocking(move || {
         validate_safe_id(&instance_id)?;
-        if is_instance_busy(&instance_id) {
-            return Err("E_EXPORT_WHILE_RUNNING".into());
-        }
+        let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("export"))
+            .map_err(|_| "E_EXPORT_WHILE_RUNNING".to_string())?;
         let inst_dir = get_instances_dir().join(&instance_id);
         let cfg = read_instance_config(&inst_dir)?;
         let dest = PathBuf::from(&dest_path);

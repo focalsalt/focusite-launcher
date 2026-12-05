@@ -279,6 +279,20 @@ export const instanceService = {
     }
   },
 
+  /** Switches a `.zip` resource pack or shader pack on or off. */
+  async togglePackState(instanceId: string, kind: "resourcepacks" | "shaderpacks", filename: string, enabled: boolean): Promise<void> {
+    if (isTauri()) await invoke("toggle_pack_state", { instanceId, kind, filename, enabled });
+  },
+
+  /** Permanently deletes files of one folder; refused while the game runs. */
+  async deleteInstanceFiles(
+    instanceId: string,
+    kind: "mods" | "coremods" | "resourcepacks" | "shaderpacks",
+    filenames: string[],
+  ): Promise<void> {
+    if (isTauri()) await invoke("delete_instance_files", { instanceId, kind, filenames });
+  },
+
   /**
    * Removes an instance from disk.
    */

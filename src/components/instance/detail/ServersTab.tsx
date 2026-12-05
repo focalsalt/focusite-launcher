@@ -25,8 +25,8 @@ const ServerIcon: React.FC<{ icon?: string; alt: string }> = ({ icon, alt }) => 
   const [failed, setFailed] = useState(false);
   if (!icon || failed) {
     return (
-      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-brand/10 border border-brand/20 text-brand-light shrink-0">
-        <Server className="h-5 w-5" />
+      <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-brand/10 border border-brand/20 text-brand-light shrink-0">
+        <Server className="h-6 w-6" />
       </div>
     );
   }
@@ -35,7 +35,7 @@ const ServerIcon: React.FC<{ icon?: string; alt: string }> = ({ icon, alt }) => 
       src={icon.startsWith("data:") ? icon : `data:image/png;base64,${icon}`}
       alt={alt}
       onError={() => setFailed(true)}
-      className="h-10 w-10 rounded-lg object-cover bg-black/40 border border-white/10 shrink-0"
+      className="h-12 w-12 rounded-lg object-cover bg-black/40 border border-white/10 shrink-0"
     />
   );
 };
@@ -117,7 +117,7 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                     description={t.servers.emptyDesc}
                   />
                 ) : (
-                  <div className="space-y-2">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {servers.map((server, idx) => {
                       const ping = pingResults[server.ip];
                       const pinging = isPinging[server.ip];
@@ -140,23 +140,37 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                       return (
                         <div
                           key={`${server.ip}-${idx}`}
-                          className="flex items-center justify-between p-3 rounded-xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.04] transition-all"
+                          className="flex flex-col justify-between rounded-xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.04] p-3.5 transition-all"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
+                          <div className="flex items-start gap-3">
                             <ServerIcon
                               key={server.icon_base64 || ping?.favicon_base64}
                               icon={server.icon_base64 || ping?.favicon_base64}
                               alt={server.name}
                             />
 
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <h4 className="font-semibold text-white text-sm truncate">
                                   {server.name}
                                 </h4>
-                                <span className="font-mono text-xs text-slate-400">{server.ip}</span>
+                                {ping && (
+                                  <Badge
+                                    variant="outline"
+                                    className={cn(
+                                      "text-3xs py-0 px-1.5 font-mono",
+                                      ping.latency_ms < 80 ? "border-success-500/40 text-success-400" : ping.latency_ms < 180 ? "border-warning-500/40 text-warning-400" : "border-danger-500/40 text-danger-400",
+                                    )}
+                                  >
+                                    {ping.latency_ms} ms
+                                  </Badge>
+                                )}
                               </div>
-                              <p className="text-xs text-slate-400 truncate mt-0.5">
+                              <p className="text-xs text-slate-400 font-mono mt-0.5 truncate">
+                                {server.ip}
+                                {ping ? ` • ${ping.online_players}/${ping.max_players}` : ""}
+                              </p>
+                              <p className="text-2xs text-slate-400 mt-1 truncate">
                                 {ping ? (
                                   <span className="text-slate-300">{localizeBackendText(ping.motd)}</span>
                                 ) : (
@@ -166,71 +180,58 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-3 shrink-0">
-                            {ping && (
-                              <div className="flex items-center gap-2 text-right text-xs">
-                                <span className="text-slate-400 font-mono">
-                                  {ping.online_players}/{ping.max_players}
-                                </span>
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    "text-2xs font-mono",
-                                    ping.latency_ms < 80 ? "border-success-500/40 text-success-400" : ping.latency_ms < 180 ? "border-warning-500/40 text-warning-400" : "border-danger-500/40 text-danger-400",
-                                  )}
+                          <div className="mt-3.5 pt-2.5 border-t border-white/5 flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <Tip label={t.servers.pingAttr}>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={handlePing}
+                                  disabled={pinging}
+                                  className="h-7 px-2 text-slate-400 hover:text-white"
                                 >
-                                  {ping.latency_ms} ms
-                                </Badge>
-                              </div>
-                            )}
+                                  <Activity className={cn("w-3.5 h-3.5 mr-1", pinging && "animate-spin")} />
+                                  Ping
+                                </Button>
+                              </Tip>
 
-                            <Tip label={t.servers.pingAttr}>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={handlePing}
-                                disabled={pinging}
-                                className="h-8 border-white/10 text-xs text-slate-300 hover:text-white"
-                              >
-                                <Activity className={cn("w-3.5 h-3.5 mr-1", pinging && "animate-spin")} />
-                                Ping
-                              </Button>
-                            </Tip>
+                              <Tip label={t.servers.editAttr}>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => openDialog(idx)}
+                                  aria-label={t.servers.editAttr}
+                                  className="h-7 px-2 text-slate-400 hover:text-white"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tip>
+
+                              <Tip label={t.servers.removeAttr}>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={async () => {
+                                    const next = servers.filter((_, i) => i !== idx);
+                                    setServers(next);
+                                    await instanceService.saveInstanceServers(instance.id, next);
+                                  }}
+                                  aria-label={t.servers.removeAttr}
+                                  className="h-7 px-2 text-slate-400 hover:text-danger-400"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </Tip>
+                            </div>
 
                             <Button
                               size="sm"
                               onClick={() => onLaunch(instance.id, "multiplayer", server.ip)}
                               disabled={isLaunching || isRunning}
-                              className="bg-brand hover:bg-brand-hover text-on-solid font-medium h-8 text-xs px-3 shadow-sm shadow-brand/30"
+                              className="bg-brand hover:bg-brand-hover text-on-solid font-medium h-7 px-3 text-xs shadow-sm shadow-brand/30"
                             >
                               <Play className="w-3.5 h-3.5 mr-1 fill-current" />
                               {t.servers.quickPlay}
-                            </Button>
-
-                            <Tip label={t.servers.editAttr}>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => openDialog(idx)}
-                                aria-label={t.servers.editAttr}
-                                className="h-8 px-2 text-slate-400 hover:text-white"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </Button>
-                            </Tip>
-
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={async () => {
-                                const next = servers.filter((_, i) => i !== idx);
-                                setServers(next);
-                                await instanceService.saveInstanceServers(instance.id, next);
-                              }}
-                              aria-label={t.servers.removeAttr}
-                              className="h-8 px-2 text-slate-400 hover:text-danger-400"
-                            >
-                              <Trash2 className="w-4 h-4" />
                             </Button>
                           </div>
                         </div>

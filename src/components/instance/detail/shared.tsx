@@ -1,8 +1,10 @@
+import { AnimatePresence, motion } from "motion/react";
 import { slideVariants } from "@/lib/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { CircleHelp, Monitor, MonitorSmartphone, Package, Server } from "lucide-react";
 import type { ModSideInfo } from "@/services/instanceService";
@@ -38,15 +40,62 @@ export function FramelessEmptyState({
 // Horizontal spring slide variants shared by every instance sub-tab.
 export const tabContentVariants = slideVariants("x", 16);
 
+/** Container of every file row, so mods, packs and data packs look alike. */
+const ROW_CLASS = "flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs transition-colors";
+
+/** The on/off switch of a row; it folds away when select mode begins and back when it ends. */
+function RowSwitch({ show, label, checked, onChange }: { show: boolean; label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div
+          initial={{ width: 0, opacity: 0, marginLeft: -10 }}
+          animate={{ width: 36, opacity: 1, marginLeft: 0 }}
+          exit={{ width: 0, opacity: 0, marginLeft: -10 }}
+          transition={{ duration: 0.18 }}
+          className="flex shrink-0 items-center overflow-hidden"
+        >
+          <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+/** The tick box that opens up at the start of a row when select mode begins and closes when it ends. */
+function RowCheckbox({ show, checked }: { show: boolean; checked: boolean }) {
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div
+          initial={{ width: 0, opacity: 0, marginRight: -12 }}
+          animate={{ width: 16, opacity: 1, marginRight: 0 }}
+          exit={{ width: 0, opacity: 0, marginRight: -12 }}
+          transition={{ duration: 0.18 }}
+          className="flex shrink-0 items-center overflow-hidden"
+        >
+          <Checkbox checked={checked} onCheckedChange={() => {}} />
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 export function PackItem({
   pack,
   icon: Icon,
   action,
+  select,
+  onToggle,
 }: {
+  /** Switch a `.zip` pack on or off; leave out for lists that cannot (data packs) and for folders. */
+  onToggle?: (name: string, checked: boolean) => void;
   pack: PackFileInfo;
   icon: React.ComponentType<{ className?: string }>;
   /** Optional trailing control (e.g. a delete button). */
   action?: React.ReactNode;
+  /** Select mode: the row shows a checkbox and a click ticks it. */
+  select?: { checked: boolean; onToggle: () => void };
 }) {
   const { t, language } = useI18n();
   const effectiveBytes = pack.sizeBytes ?? pack.size ?? 0;
@@ -54,8 +103,16 @@ export function PackItem({
   const sizeStr =
     effectiveBytes > 1024 * 1024 ? `${sizeMb} MB` : `${(effectiveBytes / 1024).toFixed(1)} KB`;
   return (
-    <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs">
-      <div className="flex items-center gap-3">
+    <div
+      onClick={select?.onToggle}
+      className={cn(
+        ROW_CLASS,
+        select && "cursor-pointer hover:bg-white/[0.06]",
+        select?.checked && "border-brand-light/40 bg-brand/10",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <RowCheckbox show={!!select} checked={!!select?.checked} />
         {pack.icon ? (
           <img src={pack.icon} alt="" loading="lazy" className="h-10 w-10 shrink-0 rounded-lg border border-white/10 bg-white/5 object-cover [image-rendering:pixelated]" />
         ) : (
@@ -63,8 +120,8 @@ export function PackItem({
             <Icon className="h-5 w-5" />
           </div>
         )}
-        <div>
-          <div className="flex items-center gap-2">
+        <div className="min-w-0 break-all">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-slate-200">{pack.filename}</span>
             <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-300">
               {sizeStr}
@@ -75,10 +132,16 @@ export function PackItem({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2.5">
         <span className="text-2xs text-slate-400 font-mono">
           {pack.modified ? new Date(pack.modified * 1000).toLocaleDateString(language) : t.shared.localPackage}
         </span>
+        {onToggle && !pack.isDirectory && (
+          <>
+            <span className="text-2xs text-slate-400 font-medium">{pack.enabled === false ? t.common.disabled : t.common.enabled}</span>
+            <RowSwitch show={!select} label={pack.filename} checked={pack.enabled !== false} onChange={(checked) => onToggle(pack.filename, checked)} />
+          </>
+        )}
         {action}
       </div>
     </div>
@@ -94,7 +157,15 @@ export const ModItem = React.memo(function ModItem({
   info,
   loading,
   showIcon,
+  selectMode,
+  selected,
+  onSelect,
 }: {
+  /** Select mode: a checkbox replaces the switch and a click ticks the row. */
+  selectMode?: boolean;
+  selected?: boolean;
+  /** Pass a stable function. */
+  onSelect?: (name: string) => void;
   /** File name; identifies the mod and is shown while it has no declared name. */
   name: string;
   enabled: boolean;
@@ -115,8 +186,16 @@ export const ModItem = React.memo(function ModItem({
   const waitingInfo = !!loading && !info;
   const waitingSide = waitingInfo || !!info?.pending;
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-3 text-xs">
+    <div
+      onClick={selectMode ? () => onSelect?.(name) : undefined}
+      className={cn(
+        ROW_CLASS,
+        selectMode && "cursor-pointer hover:bg-white/[0.06]",
+        selectMode && selected && "border-brand-light/40 bg-brand/10",
+      )}
+    >
       <div className="flex min-w-0 items-center gap-3">
+        <RowCheckbox show={!!selectMode} checked={!!selected} />
         {showIcon &&
           (info?.icon ? (
             <img
@@ -170,7 +249,7 @@ export const ModItem = React.memo(function ModItem({
         <span className="text-2xs text-slate-400 font-medium">
           {enabled ? t.common.enabled : t.common.disabled}
         </span>
-        <Switch aria-label={title} checked={enabled} onCheckedChange={(checked) => onToggle(name, checked)} />
+        <RowSwitch show={!selectMode} label={title} checked={enabled} onChange={(checked) => onToggle(name, checked)} />
       </div>
     </div>
   );
