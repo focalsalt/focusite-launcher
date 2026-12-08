@@ -499,7 +499,7 @@ pub async fn ensure_instance_provisioned(
     }
 
     // Extract natives to instance natives dir
-    let inst_dir = super::instance::get_instances_dir().join(instance_id);
+    let inst_dir = super::instance::instance_root(instance_id)?;
     let natives_dir = inst_dir.join("minecraft").join("bin").join("natives");
     if !natives_dir.exists() {
         let _ = std::fs::create_dir_all(&natives_dir);

@@ -1,6 +1,7 @@
 //! Focusite Launcher Tauri entry point and application initialization.
 
 pub mod commands;
+pub mod fs_watch;
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -152,6 +153,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             commands::settings::allow_asset_dirs(app.handle());
+            fs_watch::start(app.handle().clone());
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.set_min_size(Some(tauri::LogicalSize::new(
                     MAIN_MIN_WIDTH,
@@ -278,6 +280,7 @@ pub fn run() {
             commands::instance::save_custom_jar,
             commands::instance::rename_instance,
             commands::instance::delete_instance,
+            commands::instance::instance_folder_is_link,
             commands::instance::update_instance_settings,
             commands::instance::duplicate_instance,
             commands::instance::open_instance_directory,
@@ -291,6 +294,12 @@ pub fn run() {
             commands::instance::list_instance_resourcepacks,
             commands::instance::list_instance_shaderpacks,
             commands::instance::list_instance_screenshots,
+            commands::instance::open_instance_screenshot,
+            commands::instance::delete_instance_screenshot,
+            fs_watch::watch_instance_files,
+            fs_watch::unwatch_instance_files,
+            commands::instance::list_unconfigured_folders,
+            commands::instance::set_unconfigured_folder_ignored,
             commands::instance::set_instance_icon_from_file,
             commands::instance::set_instance_preset_icon,
             commands::instance::reset_instance_icon,

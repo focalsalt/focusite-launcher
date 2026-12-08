@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo, useReducer } from "react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { fadeProps } from "@/lib/motion";
 import { Search, Plus, Minus, Loader2, FileBox } from "lucide-react";
 import { WindowBar } from "@/components/layout/WindowBar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -228,7 +229,7 @@ export const WorkshopWindow: React.FC = () => {
     gameVersions.size !== (defaultVersion ? 1 : 0) ||
     (!!defaultVersion && !gameVersions.has(defaultVersion));
   const resetFilters = () => {
-    dispatchFilter({ type: "reset", gameVersion: "" });
+    dispatchFilter({ type: "reset" });
     if (defaultLoader) dispatchFilter({ type: "toggleCategory", name: defaultLoader });
     setGameVersions(new Set(defaultVersion ? [defaultVersion] : []));
   };
@@ -273,18 +274,18 @@ export const WorkshopWindow: React.FC = () => {
 
           <ScrollArea className="min-h-0 flex-1" viewportClassName="p-4">
             {isLoading ? (
-              <div className="space-y-2" aria-busy="true" aria-label={t.workshopWin.loading}>
+              <motion.div key="loading" {...fadeProps} className="space-y-2" aria-busy="true" aria-label={t.workshopWin.loading}>
                 {Array.from({ length: 8 }, (_, i) => (
                   <ProjectRowSkeleton key={i} />
                 ))}
-              </div>
+              </motion.div>
             ) : projects.length === 0 ? (
-              <div className="flex h-64 flex-col items-center justify-center text-slate-400">
+              <motion.div key="empty" {...fadeProps} className="flex h-64 flex-col items-center justify-center text-slate-400">
                 <FileBox className="mb-3 h-12 w-12 text-slate-600" />
                 <p className="text-sm">{t.workshopWin.noResults}</p>
-              </div>
+              </motion.div>
             ) : (
-              <div className="space-y-2">
+              <motion.div key="results" {...fadeProps} className="space-y-2">
                 {projects.map((p) => (
                   <ProjectRow
                     key={p.id}
@@ -312,7 +313,7 @@ export const WorkshopWindow: React.FC = () => {
                     )}
                   </Button>
                 )}
-              </div>
+              </motion.div>
             )}
           </ScrollArea>
         </main>
@@ -370,7 +371,7 @@ export const WorkshopWindow: React.FC = () => {
         onConfirm={installFlow.executeInstall}
         isInstalling={installFlow.isInstalling}
       />
-      <Toaster />
+      <Toaster position="top-center" />
     </div>
   );
 };

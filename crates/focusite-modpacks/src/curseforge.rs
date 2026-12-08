@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use crate::mrpack::{extract_overrides, open_zip, read_text, ExtractProgress};
+use crate::mrpack::{extract_overrides_counted, open_zip, read_text, ExtractProgress};
 use crate::ModpackError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,19 +109,20 @@ pub fn unpack_curseforge_overrides(
     manifest: &CurseForgeManifest,
     minecraft_dir: &Path,
 ) -> Result<Vec<PathBuf>, ModpackError> {
-    unpack_curseforge_overrides_with(archive_bytes, manifest, minecraft_dir, &mut |_, _| Ok(()))
+    unpack_curseforge_overrides_with(archive_bytes, manifest, minecraft_dir, &mut |_, _| Ok(())).map(|(files, _)| files)
 }
 
-/// Like [`unpack_curseforge_overrides`], reporting progress per extracted file.
+/// Like [`unpack_curseforge_overrides`], reporting progress per extracted file; the last value is the number of
+/// skipped linked entries.
 pub fn unpack_curseforge_overrides_with(
     archive_bytes: &[u8],
     manifest: &CurseForgeManifest,
     minecraft_dir: &Path,
     on_file: ExtractProgress,
-) -> Result<Vec<PathBuf>, ModpackError> {
+) -> Result<(Vec<PathBuf>, usize), ModpackError> {
     let prefix = manifest.overrides.as_deref().unwrap_or("overrides");
     let prefix = format!("{}/", prefix.trim_end_matches('/'));
-    extract_overrides(&mut open_zip(archive_bytes)?, &[prefix.as_str()], minecraft_dir, on_file)
+    extract_overrides_counted(&mut open_zip(archive_bytes)?, &[prefix.as_str()], minecraft_dir, on_file)
 }
 
 /// Scans the instance's mods directory to determine which missing mods have been downloaded.

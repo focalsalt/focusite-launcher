@@ -84,7 +84,7 @@ pub fn ctx<E: std::fmt::Display>(prefix: &'static str) -> impl Fn(E) -> String {
 }
 
 /// Version of the launcher's own file formats (instance config, settings, theme packs, export archives).
-/// Raise it only for a change an older launcher would misread. See docs/formats.md.
+/// Raise it only for a change an older launcher would misread. See docs/other/formats.md.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Rejects a file written by a newer launcher. A file without `schemaVersion` is version 1; content

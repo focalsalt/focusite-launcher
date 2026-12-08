@@ -118,6 +118,12 @@ export interface ServerPingResult {
   favicon_base64?: string;
 }
 
+/** A folder of the instances directory that has no config of ours. */
+export interface UnconfiguredFolder {
+  id: string;
+  ignored: boolean;
+}
+
 const LOCAL_STORAGE_KEY = "focusite_instances_v26";
 
 export const instanceService = {
@@ -293,6 +299,11 @@ export const instanceService = {
     if (isTauri()) await invoke("delete_instance_files", { instanceId, kind, filenames });
   },
 
+  /** Whether the instance folder is a link to data kept elsewhere (deleting then only removes the link). */
+  async isInstanceFolderLink(id: string): Promise<boolean> {
+    return isTauri() ? await invoke<boolean>("instance_folder_is_link", { id }) : false;
+  },
+
   /**
    * Removes an instance from disk.
    */
@@ -332,6 +343,42 @@ export const instanceService = {
     return [];
   },
 
+
+  /** Opens one screenshot (a bare file name from the screenshots folder) in the default image viewer. */
+  async openInstanceScreenshot(instanceId: string, fileName: string): Promise<void> {
+    if (isTauri()) await invoke("open_instance_screenshot", { instanceId, fileName });
+  },
+
+  async deleteInstanceScreenshot(instanceId: string, fileName: string): Promise<void> {
+    if (isTauri()) await invoke("delete_instance_screenshot", { instanceId, fileName });
+  },
+
+  /**
+   * Starts reporting changes in the instance's folders (the `instance-files-changed` event), replacing the watch of
+   * the previous instance. False when nothing could be watched; the lists still refresh on focus.
+   */
+  async watchInstanceFiles(instanceId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await invoke<boolean>("watch_instance_files", { instanceId });
+    } catch (err) {
+      console.error("Failed to watch instance files:", err);
+      return false;
+    }
+  },
+
+  async unwatchInstanceFiles(): Promise<void> {
+    if (isTauri()) await invoke("unwatch_instance_files").catch(() => {});
+  },
+
+  /** Folders of the instances directory that have no config of ours, with whether the user ignored them. */
+  async listUnconfiguredFolders(): Promise<UnconfiguredFolder[]> {
+    return isTauri() ? await invoke("list_unconfigured_folders") : [];
+  },
+
+  async setUnconfiguredFolderIgnored(name: string, ignored: boolean): Promise<void> {
+    if (isTauri()) await invoke("set_unconfigured_folder_ignored", { name, ignored });
+  },
 
   /**
    * Scans and returns screenshots in the instance's screenshots directory.

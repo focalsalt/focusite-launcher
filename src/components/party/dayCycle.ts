@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { devHour } from "./campDev.ts";
 import { solarMcTime, type Location } from "./solar.ts";
 
 /** Minecraft time of day: `tick` 0..24000 (0 = sunrise, 6000 = noon, 18000 = midnight) and the day count for the moon. */
@@ -26,9 +27,9 @@ export const mcTimeAt = (date: Date, location?: Location | null): McTime => {
 
 /** The current Minecraft time, refreshed every 5 seconds (the sun moves about 0.08 degrees in that time). */
 export const useMcTime = (location?: Location | null): McTime => {
-  const [time, setTime] = useState(() => mcTimeAt(new Date(), location));
+  const [time, setTime] = useState(() => mcTimeAt(devHour(new Date()), location));
   useEffect(() => {
-    const update = () => setTime(mcTimeAt(new Date(), location));
+    const update = () => setTime(mcTimeAt(devHour(new Date()), location));
     update();
     const id = setInterval(update, 5_000);
     return () => clearInterval(id);

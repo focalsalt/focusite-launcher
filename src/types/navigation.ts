@@ -64,8 +64,6 @@ export interface MinecraftInstance {
   /** Absolute path of the instance's own background image. */
   backgroundPath?: string;
   modCount: number;
-  /** The folder has no config of ours yet; the user must pick version and loader first. */
-  needsSetup?: boolean;
   /** Unix epoch milliseconds of the last launch. */
   lastPlayedAt?: number;
   /** Accumulated game process run time in milliseconds. */

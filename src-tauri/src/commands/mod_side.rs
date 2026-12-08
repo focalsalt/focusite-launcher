@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use sha1::{Digest, Sha1};
 
-use super::instance::{get_instances_dir, is_mod_file, read_instance_config, validate_safe_id};
+use super::instance::{instance_root, is_mod_file, read_instance_config, validate_safe_id};
 
 /// Keeps the `ids` query of one project request well within URL limits.
 const BATCH: usize = 100;
@@ -168,7 +168,7 @@ pub async fn get_mod_sides(instance_id: String, on_batch: Channel<Vec<ModSideEnt
     validate_safe_id(&instance_id)?;
     let tx = on_batch.clone();
     let pending = super::blocking(move || {
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         // An instance without a readable config still gets its jars read, just without a loader preference.
         let loader = read_instance_config(&inst_dir).map(|c| c.loader).unwrap_or_default();
         let mods_dir = inst_dir.join("minecraft").join("mods");
