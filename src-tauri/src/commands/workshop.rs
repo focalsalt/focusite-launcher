@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager};
 use tracing::info;
 
 use super::instance::{
-    get_instances_dir, is_instance_busy, read_instance_config, validate_safe_id,
+    instance_root, is_instance_busy, read_instance_config, validate_safe_id,
 };
 
 /// Validates that a file name has no path traversal and uses safe mod/pack extensions.
@@ -93,7 +93,7 @@ pub async fn open_instance_workshop_window(
     let mut win_label = get_instance_workshop_window_label(&instance_id, &project_type);
     if let Some(w) = world.as_deref() {
         // Each world gets its own window; the name also has to be a valid world folder.
-        focusite_core::world::world_datapacks_dir(&get_instances_dir().join(&instance_id), w)
+        focusite_core::world::world_datapacks_dir(&instance_root(&instance_id)?, w)
             .map_err(super::ctx("E_DATAPACKS_FOLDER_MISSING"))?;
         let hash = format!("{:x}", Sha1::digest(w.as_bytes()));
         win_label = format!("{}-{}", win_label, &hash[..8]);
@@ -106,7 +106,7 @@ pub async fn open_instance_workshop_window(
         return Ok(());
     }
 
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let inst_name = if let Ok(cfg) = read_instance_config(&inst_dir) {
         cfg.name
     } else {
@@ -224,8 +224,7 @@ pub async fn workshop_resolve_install_plan(
     instance_id: String,
     selected_items: Vec<(String, String)>, // Vec<(project_id, version_id)>
 ) -> Result<InstallPlan, String> {
-    validate_safe_id(&instance_id)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let cfg = read_instance_config(&inst_dir).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
     let mods_dir = inst_dir.join("minecraft").join("mods");
 
@@ -250,7 +249,7 @@ pub async fn workshop_execute_install_plan(
 ) -> Result<usize, String> {
     validate_safe_id(&instance_id)?;
     // Adding files is allowed while the game runs; the game only reads them at startup.
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let mc_dir = inst_dir.join("minecraft");
 
     let target_dir = match project_type.as_str() {
@@ -406,7 +405,7 @@ pub async fn instance_plan_stack_migration(
         return Err("E_INSTANCE_BUSY".into());
     }
     super::download::validate_version_id(&target_version)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let cfg = read_instance_config(&inst_dir).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
     let mods_dir = inst_dir.join("minecraft").join("mods");
 
@@ -451,7 +450,7 @@ pub async fn instance_execute_stack_migration(
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("migration"))?;
     validate_migration_target(&target_version, &target_loader, target_loader_version.as_deref())?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let cfg = read_instance_config(&inst_dir).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
     let mods_dir = inst_dir.join("minecraft").join("mods");
     std::fs::create_dir_all(&mods_dir).map_err(super::ctx("E_MODS_FOLDER_CREATE_FAILED"))?;

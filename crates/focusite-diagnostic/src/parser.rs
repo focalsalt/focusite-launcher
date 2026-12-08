@@ -66,6 +66,21 @@ pub struct ModDuplicateNode {
     pub duplicate_mod_id: String,
 }
 
+/// AST node for a broken data pack, resource pack or shader pack.
+#[derive(Debug, Clone)]
+pub struct PackIssueNode {
+    pub kind: PackKind,
+    /// The first log line that reported the problem.
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackKind {
+    Datapack,
+    Resourcepack,
+    Shader,
+}
+
 /// Parsed Abstract Syntax Tree document of Minecraft log text.
 #[derive(Debug, Clone, Default)]
 pub struct LogAstDocument {
@@ -73,8 +88,18 @@ pub struct LogAstDocument {
     pub exceptions: Vec<ExceptionNode>,
     pub fabric_resolutions: Vec<FabricResolutionNode>,
     pub duplicates: Vec<ModDuplicateNode>,
+    pub pack_issues: Vec<PackIssueNode>,
     pub has_crash_marker: bool,
 }
+
+// Each pattern matches one whole log line, so the line itself can be shown to the user.
+const PACK_DATAPACK: &str = r"(?i)[^\n]*(?:failed to load data ?packs?|couldn't load data ?pack|could not load data ?pack|error loading data ?pack|couldn't parse data file|failed to parse data file|invalid data ?pack|can't proceed with server load)[^\n]*";
+const PACK_RESOURCEPACK: &str = r"(?i)[^\n]*(?:failed to load resource ?pack|couldn't load resource ?pack|could not load resource ?pack|error loading resource ?pack|invalid pack\.mcmeta|unable to parse pack\.mcmeta|couldn't parse pack\.mcmeta|failed to load pack\.mcmeta|couldn't load pack)[^\n]*";
+const PACK_SHADER: &str = r"(?i)[^\n]*(?:failed to compile (?:the )?(?:shader|program)|error compiling shader|shader compil\w+ (?:failed|error)|failed to (?:load|read|parse) shader ?pack|could not load shader ?pack|failed to link (?:shader )?program|failed to load shader ?pack)[^\n]*";
+
+static RE_PACKS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    [PACK_DATAPACK, PACK_RESOURCEPACK, PACK_SHADER].map(|p| Regex::new(p).unwrap())
+});
 
 static REGEX_SET: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
@@ -84,6 +109,9 @@ static REGEX_SET: LazyLock<RegexSet> = LazyLock::new(|| {
         r"Incompatible mod set!.*?- Mod '([^']+)' requires ([^,\n!]+)",
         r"(?:Duplicate mod id found: ([a-zA-Z0-9_\-]+)|Duplicate mods found:\s*(\[.+?\])|Found duplicate mods:\s*(\[.+?\]))",
         r"(?i)(Exception in thread|Crash Report|# A fatal error has been detected|The game crashed whilst|Process crashed with exit code)",
+        PACK_DATAPACK,
+        PACK_RESOURCEPACK,
+        PACK_SHADER,
     ])
     .expect("Failed to compile diagnostic RegexSet")
 });
@@ -180,6 +208,15 @@ impl LogDiagnosticEngine {
             }
         }
 
+        // 6-8: Data pack / resource pack / shader pack problems
+        for (i, kind) in [PackKind::Datapack, PackKind::Resourcepack, PackKind::Shader].into_iter().enumerate() {
+            if matches.matched(6 + i) {
+                if let Some(m) = RE_PACKS[i].find(log_content) {
+                    doc.pack_issues.push(PackIssueNode { kind, line: m.as_str().trim().chars().take(300).collect() });
+                }
+            }
+        }
+
         // 5: General Crash Marker
         doc.has_crash_marker = matches.matched(5);
 
@@ -266,7 +303,40 @@ impl LogDiagnosticEngine {
             };
         }
 
-        // 5. General crash detection
+        // 5. Data pack / resource pack / shader pack problems. They need not crash the game.
+        if let Some(node) = ast.pack_issues.first() {
+            let execution_time_micros = start.elapsed().as_micros() as u64;
+            let (root, what, fix_zh, fix_en) = match node.kind {
+                PackKind::Datapack => (
+                    "DatapackError",
+                    localized!(zh, "資料包", "data pack"),
+                    "請開啟該世界的 datapacks 資料夾，移除或更新損壞或版本不符的資料包。",
+                    "Open the world's datapacks folder and remove or update the broken or incompatible data pack.",
+                ),
+                PackKind::Resourcepack => (
+                    "ResourcepackError",
+                    localized!(zh, "資源包", "resource pack"),
+                    "請開啟實例的 resourcepacks 資料夾，移除或更新損壞或版本不符的資源包。",
+                    "Open the instance's resourcepacks folder and remove or update the broken or incompatible resource pack.",
+                ),
+                PackKind::Shader => (
+                    "ShaderError",
+                    localized!(zh, "光影", "shader pack"),
+                    "請改用其他光影包，或更新光影包與光影載入器（Iris / OptiFine）；顯示卡驅動過舊也會造成編譯失敗。",
+                    "Use a different shader pack, or update the shader pack and its loader (Iris / OptiFine). An old graphics driver can also break compilation.",
+                ),
+            };
+            return DiagnosticResult {
+                has_crash: ast.has_crash_marker,
+                root_cause_type: root.into(),
+                summary: localized!(zh, "偵測到{}載入錯誤", "A {} failed to load", what),
+                details: vec![node.line.clone()],
+                suggestion: if zh { fix_zh.into() } else { fix_en.into() },
+                execution_time_micros,
+            };
+        }
+
+        // 6. General crash detection
         let has_crash = ast.has_crash_marker;
         let execution_time_micros = start.elapsed().as_micros() as u64;
 
@@ -374,6 +444,30 @@ mod tests {
         assert!(res.has_crash);
         assert_eq!(res.root_cause_type, "DuplicateMods");
         assert!(res.summary.contains("create"));
+    }
+
+    #[test]
+    fn test_diagnose_pack_issues() {
+        let engine = LogDiagnosticEngine::new();
+        let cases = [
+            ("[12:00:00] [Server thread/ERROR]: Failed to load datapacks, can't proceed with server load.", "DatapackError"),
+            ("[12:00:00] [Render thread/WARN]: Invalid pack.mcmeta in file/foo.zip", "ResourcepackError"),
+            ("[12:00:00] [Render thread/ERROR]: [Iris] Failed to compile shader gbuffers_terrain", "ShaderError"),
+        ];
+        for (log, root) in cases {
+            let res = engine.diagnose_structured(log, false);
+            assert_eq!(res.root_cause_type, root, "{log}");
+            assert!(!res.has_crash);
+            assert_eq!(res.details.len(), 1);
+        }
+    }
+
+    #[test]
+    fn test_diagnose_clean_log() {
+        let engine = LogDiagnosticEngine::new();
+        let res = engine.diagnose_structured("[12:00:00] [main/INFO]: Setting user: Steve", true);
+        assert_eq!(res.root_cause_type, "Clean");
+        assert!(!res.has_crash);
     }
 
     #[test]

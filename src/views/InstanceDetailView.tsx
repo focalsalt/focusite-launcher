@@ -1,12 +1,12 @@
 import { useInstanceFiles } from "@/lib/useInstanceFiles";
 import { TabSkeleton } from "@/components/instance/detail/shared";
-import { InstanceSetupPanel } from "@/components/instance/InstanceSetupPanel";
 import { RenameInstanceDialog } from "@/components/instance/detail/RenameInstanceDialog";
 import { InlineInstanceName } from "@/components/instance/detail/InlineInstanceName";
 import { DeleteInstanceDialog } from "@/components/instance/detail/DeleteInstanceDialog";
 import { InstanceIconDialog } from "@/components/instance/detail/InstanceIconDialog";
 import React, { useState, useEffect, useMemo, useReducer } from "react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { fadeProps } from "@/lib/motion";
 import {
   FolderOpen,
   Settings,
@@ -292,6 +292,23 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   const bgImage = toAssetSrc(instance?.backgroundPath, bgVersion || undefined) ?? DEFAULT_MC_BG;
   useEffect(() => setBgLoadError(false), [bgImage]);
 
+  const applyBackground = async (sourcePath: string) => {
+    if (!instance) return;
+    const updated = await instanceService.setInstanceBackground(instance.id, sourcePath);
+    setBgVersion(Date.now());
+    onInstanceUpdated?.(updated);
+  };
+
+  /** From a screenshot's right-click menu. */
+  const setBackgroundFromScreenshot = async (sourcePath: string) => {
+    try {
+      await applyBackground(sourcePath);
+      toast(t.contextMenu.backgroundSet, "success");
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    }
+  };
+
   const handleSelectCustomBg = async () => {
     if (!instance) return;
     try {
@@ -305,9 +322,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
         ],
       });
       if (selected && typeof selected === "string") {
-        const updated = await instanceService.setInstanceBackground(instance.id, selected);
-        setBgVersion(Date.now());
-        onInstanceUpdated?.(updated);
+        await applyBackground(selected);
       }
     } catch (err) {
       console.warn("Failed to pick a custom background:", err);
@@ -557,7 +572,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             <span>{t.inst.openGameFolder}</span>
           </Button>
 
+          <AnimatePresence mode="popLayout" initial={false}>
           {isRunning ? (
+            <motion.div key="stop" {...fadeProps}>
             <Button
               type="button"
               size="sm"
@@ -571,7 +588,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
                 {runningAccountName ? ` • ${runningAccountName}` : ""}
               </span>
             </Button>
+            </motion.div>
           ) : isLaunching ? (
+            <motion.div key="launching" {...fadeProps}>
             <Button
               type="button"
               size="sm"
@@ -581,7 +600,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               <RefreshCw className="h-3.5 w-3.5 animate-spin" />
               <span>{t.inst.launching}</span>
             </Button>
+            </motion.div>
           ) : (
+            <motion.div key="launch" {...fadeProps}>
             <Button
               type="button"
               size="sm"
@@ -591,7 +612,9 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>{t.inst.launchNow}</span>
             </Button>
+            </motion.div>
           )}
+          </AnimatePresence>
         </div>
       </div>
     </div>
@@ -625,19 +648,6 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
     </div>
   );
 
-  // A folder without our config must be set up before anything else on the page can work.
-  if (instance.needsSetup) {
-    return (
-      <ScrollArea className="h-full w-full" viewportClassName="p-0">
-        <InstanceSetupPanel
-          instance={instance}
-          onDone={(updated) => onInstanceUpdated?.(updated)}
-          onBack={onGoToInstances}
-        />
-      </ScrollArea>
-    );
-  }
-
   // 六大子分頁：統一 ScrollArea，往下捲動時 Tab 列吸頂，所有子分頁共享 AnimatePresence 與物理方向
   // 遊戲截圖分頁是輪播，不使用 ScrollArea：整頁固定高度、內容裁切。
   // The wrapper stays the same element for every tab so switching tabs does not remount the page.
@@ -660,7 +670,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             {listLoading && <TabSkeleton key="skeleton" />}
             {/* 1. 遊戲截圖分頁 */}
             {activeSubTab === "screenshots" && (
-              <ScreenshotsTab key="screenshots" instance={instance} screenshots={screenshots} tabDirection={tabDirection} />
+              <ScreenshotsTab key="screenshots" instance={instance} screenshots={screenshots} tabDirection={tabDirection} onChanged={refreshInstanceFiles} onSetBackground={setBackgroundFromScreenshot} />
             )}
             {/* 2. 模組管理分頁 */}
             {!listLoading && activeSubTab === "mods" && caps.modsTabMode !== "hidden" && (

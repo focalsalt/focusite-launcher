@@ -11,7 +11,6 @@ import {
   XCircle,
   Sparkles,
   Lightbulb,
-  X,
 } from "lucide-react";
 import { listenSafe } from "@/lib/listenSafe";
 import { revealCurrentWindow } from "@/lib/tauriWindow";
@@ -33,9 +32,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toUserMessage } from "@/lib/errorMessage";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ui/context-menu";
 import { WindowBar } from "@/components/layout/WindowBar";
 import { useI18n } from "@/i18n";
 import { toast } from "@/lib/toast";
@@ -79,7 +80,7 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
   }
 
   return (
-    <div className="flex items-start gap-2 hover:bg-white/[0.03] px-1 py-0.5 rounded transition-colors group [content-visibility:auto] [contain-intrinsic-size:auto_18px]">
+    <div data-log-row className="flex items-start gap-2 hover:bg-white/[0.03] px-1 py-0.5 rounded transition-colors group [content-visibility:auto] [contain-intrinsic-size:auto_18px]">
       {withMeta && (
         <>
           <span className="text-slate-400 select-none shrink-0 w-24 whitespace-nowrap">
@@ -90,7 +91,7 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
           </span>
         </>
       )}
-      <span className={cn("break-all whitespace-pre-wrap", streamColor)}>{log.line}</span>
+      <span data-log-text className={cn("break-all whitespace-pre-wrap", streamColor)}>{log.line}</span>
     </div>
   );
 });
@@ -212,6 +213,7 @@ export const LogWindow: React.FC = () => {
     } catch (e) {
       console.error("Failed to run log diagnosis:", e);
       dispatchDiagnosis({ type: "failed" });
+      toast(`${t.logWin.diagnoseFailed}: ${toUserMessage(e)}`, "error");
     }
   };
 
@@ -301,6 +303,20 @@ export const LogWindow: React.FC = () => {
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
     toast(t.common.copied, "success");
+  };
+
+  /** Right-click on the log: the selected text, or else the line under the pointer (one menu for the whole list). */
+  const logMenu = (e: React.MouseEvent): ContextMenuEntry[] => {
+    const copy = (text: string) =>
+      navigator.clipboard.writeText(text).then(
+        () => toast(t.common.copied, "success"),
+        (err) => toast(toUserMessage(err), "error"),
+      );
+    const selected = window.getSelection()?.toString() ?? "";
+    if (selected.trim()) return [{ label: t.contextMenu.copySelection, icon: Copy, onSelect: () => void copy(selected) }];
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-log-row]");
+    const text = row?.querySelector("[data-log-text]")?.textContent;
+    return text ? [{ label: t.contextMenu.copyLine, icon: Copy, onSelect: () => void copy(text) }] : [];
   };
 
   const handleClearLogs = () => {
@@ -489,7 +505,7 @@ export const LogWindow: React.FC = () => {
       </div>
 
       {/* Crash Alert Banner */}
-      {status === "crashed" && !diagnosticResult?.hasCrash && (
+      {status === "crashed" && (!diagnosticResult || diagnosticResult.rootCauseType === "Clean") && (
         <div className="flex items-center justify-between px-4 py-2.5 bg-danger-950/60 border-b border-danger-500/30 text-danger-200 shrink-0">
           <div className="flex items-center gap-2 text-xs">
             <XCircle className="h-4 w-4 text-danger-400 shrink-0" />
@@ -501,60 +517,51 @@ export const LogWindow: React.FC = () => {
         </div>
       )}
 
-      {/* Structured Diagnostic Result Card */}
-      {diagnosticResult && diagnosticResult.hasCrash && !dismissDiagnosis && (
-        <div className="mx-4 my-2.5 p-3.5 bg-slate-900/90 border border-success-500/30 rounded-xl shadow-xl backdrop-blur-md shrink-0">
-          <div className="flex items-center justify-between pb-2 border-b border-white/10">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-brand-light" />
-              <span className="font-semibold text-slate-100 text-xs">
+      {/* Diagnosis result */}
+      <Dialog open={!!diagnosticResult && !dismissDiagnosis} onOpenChange={(open) => !open && dispatchDiagnosis({ type: "dismiss" })}>
+        {diagnosticResult && (
+          <DialogContent className="max-w-lg" onClose={() => dispatchDiagnosis({ type: "dismiss" })}>
+            <DialogHeader>
+              <DialogTitle className="flex flex-wrap items-center gap-2 pr-6 text-sm">
+                <Sparkles className="h-4 w-4 text-brand-light" />
                 {t.logWin.diagnoseResult}
-              </span>
-              <Badge className="bg-success-500/10 border-success-500/30 text-success-400 text-3xs py-0 px-1.5 font-mono">
-                {((diagnosticResult.executionTimeMicros ?? 0) / 1000).toFixed(2)} ms
-              </Badge>
-              <Badge className="bg-warning-500/10 border-warning-500/30 text-warning-300 text-3xs py-0 px-1.5 font-mono">
-                {diagnosticResult.rootCauseType}
-              </Badge>
-            </div>
-            <button
-              type="button"
-              onClick={() => dispatchDiagnosis({ type: "dismiss" })}
-              aria-label={t.common.close}
-              className="text-slate-400 hover:text-white transition-colors p-1"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+                <Badge className="bg-success-500/10 border-success-500/30 text-success-400 text-3xs py-0 px-1.5 font-mono">
+                  {((diagnosticResult.executionTimeMicros ?? 0) / 1000).toFixed(2)} ms
+                </Badge>
+                <Badge className="bg-warning-500/10 border-warning-500/30 text-warning-300 text-3xs py-0 px-1.5 font-mono">
+                  {diagnosticResult.rootCauseType}
+                </Badge>
+              </DialogTitle>
+            </DialogHeader>
 
-          <div className="pt-2.5 space-y-2 text-xs">
-            <div className="text-slate-200 font-medium leading-relaxed">
-              {diagnosticResult.summary}
-            </div>
+            <div className="space-y-2 text-xs">
+              <div className="text-slate-200 font-medium leading-relaxed">{diagnosticResult.summary}</div>
 
-            {diagnosticResult.details.length > 0 && (
-              <div className="bg-black/30 rounded-lg p-2 space-y-1 border border-white/5 font-mono text-2xs text-slate-300">
-                {diagnosticResult.details.map((detail, idx) => (
-                  <div key={idx} className="flex items-start gap-1.5">
-                    <span className="text-success-500 select-none">•</span>
-                    <span>{detail}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+              {diagnosticResult.details.length > 0 && (
+                <div className="bg-black/30 rounded-lg p-2 space-y-1 border border-white/5 font-mono text-2xs text-slate-300">
+                  {diagnosticResult.details.map((detail, idx) => (
+                    <div key={idx} className="flex items-start gap-1.5">
+                      <span className="text-success-500 select-none">•</span>
+                      <span className="break-all">{detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
-            <div className="flex items-start gap-2 text-warning-300/90 bg-warning-500/10 border border-warning-500/20 rounded-lg p-2 text-2xs">
-              <Lightbulb className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <span className="font-semibold text-warning-400">{t.logWin.suggestions}</span>
-                {diagnosticResult.suggestion}
+              <div className="flex items-start gap-2 text-warning-300/90 bg-warning-500/10 border border-warning-500/20 rounded-lg p-2 text-2xs">
+                <Lightbulb className="h-4 w-4 text-warning-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  <span className="font-semibold text-warning-400">{t.logWin.suggestions}</span>
+                  {diagnosticResult.suggestion}
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
 
       {/* Main Terminal Viewport (Shadcn ScrollArea, 0px 排版位移) */}
+      <ContextMenu items={logMenu}>
       <ScrollArea className="flex-1 min-h-0 w-full" viewportClassName="p-4 space-y-1 font-mono text-2xs leading-relaxed">
         {filteredLogs.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full min-h-[300px] text-slate-400 space-y-2">
@@ -576,6 +583,7 @@ export const LogWindow: React.FC = () => {
         )}
         <div ref={logsEndRef} />
       </ScrollArea>
+      </ContextMenu>
       <Toaster />
     </div>
   );

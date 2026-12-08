@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { slideVariants } from "@/lib/motion";
+import { collapseVariants, DURATION, slideVariants } from "@/lib/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import React from "react";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +52,7 @@ function RowSwitch({ show, label, checked, onChange }: { show: boolean; label: s
           initial={{ width: 0, opacity: 0, marginLeft: -10 }}
           animate={{ width: 36, opacity: 1, marginLeft: 0 }}
           exit={{ width: 0, opacity: 0, marginLeft: -10 }}
-          transition={{ duration: 0.18 }}
+          transition={{ duration: DURATION.slow }}
           className="flex shrink-0 items-center overflow-hidden"
         >
           <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
@@ -71,7 +71,7 @@ function RowCheckbox({ show, checked }: { show: boolean; checked: boolean }) {
           initial={{ width: 0, opacity: 0, marginRight: -12 }}
           animate={{ width: 16, opacity: 1, marginRight: 0 }}
           exit={{ width: 0, opacity: 0, marginRight: -12 }}
-          transition={{ duration: 0.18 }}
+          transition={{ duration: DURATION.slow }}
           className="flex shrink-0 items-center overflow-hidden"
         >
           <Checkbox checked={checked} onCheckedChange={() => {}} />
@@ -186,6 +186,8 @@ export const ModItem = React.memo(function ModItem({
   const waitingInfo = !!loading && !info;
   const waitingSide = waitingInfo || !!info?.pending;
   return (
+    <motion.div variants={collapseVariants} initial="initial" animate="animate" exit="exit" className="overflow-hidden">
+    <div className="pb-1.5">
     <div
       onClick={selectMode ? () => onSelect?.(name) : undefined}
       className={cn(
@@ -252,6 +254,8 @@ export const ModItem = React.memo(function ModItem({
         <RowSwitch show={!selectMode} label={title} checked={enabled} onChange={(checked) => onToggle(name, checked)} />
       </div>
     </div>
+    </div>
+    </motion.div>
   );
 });
 

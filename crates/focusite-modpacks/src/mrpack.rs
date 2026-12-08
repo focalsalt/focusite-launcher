@@ -122,8 +122,20 @@ pub fn extract_overrides(
     dir: &Path,
     on_file: ExtractProgress,
 ) -> Result<Vec<PathBuf>, ModpackError> {
+    extract_overrides_counted(zip, prefixes, dir, on_file).map(|(files, _)| files)
+}
+
+/// Like [`extract_overrides`], and also returns how many entries were skipped because their destination lies behind
+/// a symlink or junction below `dir`: writing there would leave the folder. Nothing is written for a skipped entry.
+pub fn extract_overrides_counted(
+    zip: &mut ZipArchive<Cursor<&[u8]>>,
+    prefixes: &[&str],
+    dir: &Path,
+    on_file: ExtractProgress,
+) -> Result<(Vec<PathBuf>, usize), ModpackError> {
     let mut total_bytes: u64 = 0;
     let mut extracted = Vec::new();
+    let mut skipped = 0;
     let wanted: usize = zip
         .file_names()
         .filter(|n| prefixes.iter().any(|p| n.strip_prefix(p).is_some_and(|r| !r.is_empty() && !r.ends_with('/'))))
@@ -138,6 +150,11 @@ pub fn extract_overrides(
             continue;
         }
         on_file(extracted.len(), wanted)?;
+        let target = dir.join(rel_path.replace('\\', "/"));
+        if focusite_core::instance_path::has_link_below(dir, &target).unwrap_or(false) {
+            skipped += 1;
+            continue;
+        }
         let path = safe_extract_entry(rel_path, &mut file, dir)?;
         total_bytes += std::fs::metadata(&path)?.len();
         if total_bytes > MAX_TOTAL_BYTES {
@@ -148,7 +165,7 @@ pub fn extract_overrides(
         }
         extracted.push(path);
     }
-    Ok(extracted)
+    Ok((extracted, skipped))
 }
 
 /// Reads `modrinth.index.json` without unpacking anything.
@@ -166,19 +183,19 @@ pub fn unpack_mrpack(
     archive_bytes: &[u8],
     minecraft_dir: &Path,
 ) -> Result<(ModrinthIndex, Vec<PathBuf>), ModpackError> {
-    unpack_mrpack_with(archive_bytes, minecraft_dir, &mut |_, _| Ok(()))
+    unpack_mrpack_with(archive_bytes, minecraft_dir, &mut |_, _| Ok(())).map(|(index, files, _)| (index, files))
 }
 
-/// Like [`unpack_mrpack`], reporting progress per extracted file.
+/// Like [`unpack_mrpack`], reporting progress per extracted file; the last value is the number of skipped linked entries.
 pub fn unpack_mrpack_with(
     archive_bytes: &[u8],
     minecraft_dir: &Path,
     on_file: ExtractProgress,
-) -> Result<(ModrinthIndex, Vec<PathBuf>), ModpackError> {
+) -> Result<(ModrinthIndex, Vec<PathBuf>, usize), ModpackError> {
     let index = read_mrpack_index(archive_bytes)?;
     let mut zip = open_zip(archive_bytes)?;
-    let extracted = extract_overrides(&mut zip, &["overrides/", "client-overrides/"], minecraft_dir, on_file)?;
-    Ok((index, extracted))
+    let (extracted, skipped) = extract_overrides_counted(&mut zip, &["overrides/", "client-overrides/"], minecraft_dir, on_file)?;
+    Ok((index, extracted, skipped))
 }
 
 /// Total unpacked size of all entries, from the zip's central directory (nothing is extracted).
@@ -293,5 +310,43 @@ mod tests {
         assert!(mc_dir.join("config/options.txt").is_file());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod link_tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn entries_behind_a_junction_are_skipped_and_nothing_is_written_outside() {
+        let root = std::env::temp_dir().join(format!("focusite_mrpack_links_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mc_dir = root.join("minecraft");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&mc_dir).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let out = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(mc_dir.join("mods")).arg(&outside).output().unwrap();
+        assert!(out.status.success(), "mklink failed");
+
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let options = SimpleFileOptions::default();
+            zip.start_file("overrides/mods/a.jar", options).unwrap();
+            zip.write_all(b"jar").unwrap();
+            zip.start_file("overrides/config/b.txt", options).unwrap();
+            zip.write_all(b"cfg").unwrap();
+            zip.finish().unwrap();
+        }
+
+        let mut zip = open_zip(&buf).unwrap();
+        let (files, skipped) = extract_overrides_counted(&mut zip, &["overrides/"], &mc_dir, &mut |_, _| Ok(())).unwrap();
+        assert_eq!(skipped, 1);
+        assert_eq!(files.len(), 1);
+        assert!(mc_dir.join("config/b.txt").is_file());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

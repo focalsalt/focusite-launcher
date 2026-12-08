@@ -246,6 +246,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
           : await modpackService.importModpack(packFilePath.trim(), customName.trim() || undefined, importId, large);
 
       dispatchJob({ type: "succeeded", result: res });
+      if (res.skippedLinks) toast(t.importPack.skippedLinks(res.skippedLinks), "warning");
 
       if (res.isCompleted) {
         const taken = res.imported.map((k) => t.importPack.importedItems[k as keyof typeof t.importPack.importedItems] ?? k);
@@ -332,7 +333,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
 
   const hasActiveFilters = picked.size > 0 || sort !== "relevance" || gameVersions.size > 0;
   const resetFilters = () => {
-    dispatchFilter({ type: "reset", gameVersion: "" });
+    dispatchFilter({ type: "reset" });
     setGameVersions(new Set());
   };
 

@@ -6,7 +6,7 @@ import type { Variants } from "motion/react";
 // `dir` is +1 when the user moves forward/down/right and -1 when moving back.
 /** Tween durations in seconds. */
 export const DURATION = { fast: 0.12, base: 0.15, slow: 0.2 } as const;
-export const EASE = { enter: "easeOut", exit: "linear" } as const;
+export const EASE = { enter: "easeOut", exit: "linear", inOut: "easeInOut" } as const;
 
 const spring = (stiffness: number, damping: number, mass = 1) =>
   ({ type: "spring" as const, stiffness, damping, mass });
@@ -42,4 +42,24 @@ export const scaleVariants: Variants = {
   initial: { opacity: 0, scale: 0.97 },
   animate: { opacity: 1, scale: 1, transition: { ...SPRING, opacity: FADE_IN } },
   exit: { opacity: 0, transition: FADE_OUT },
+};
+
+/** Something that appears and disappears in place (a button, a row of controls): fade only, nothing travels. */
+export const fadeVariants: Variants = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: FADE_IN },
+  exit: { opacity: 0, transition: FADE_OUT },
+};
+/** Spread onto a `motion` element to use `fadeVariants`. */
+export const fadeProps = { variants: fadeVariants, initial: "initial", animate: "animate", exit: "exit" } as const;
+
+/**
+ * A list row that unfolds when added and folds away when removed, so the rows below follow it smoothly. The element must
+ * clip (`overflow-hidden`) and carry its own spacing as padding (no margin), or the gap stays until it is gone. Wrap the
+ * rows in `<AnimatePresence initial={false}>` so a list that is already there does not animate.
+ */
+export const collapseVariants: Variants = {
+  initial: { opacity: 0, height: 0 },
+  animate: { opacity: 1, height: "auto", transition: { height: SPRING_LIST, opacity: FADE_IN } },
+  exit: { opacity: 0, height: 0, transition: FADE_OUT },
 };

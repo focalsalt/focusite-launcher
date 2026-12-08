@@ -6,7 +6,7 @@ use focusite_core::world::{
     backup_world, delete_world, delete_world_datapack, list_instance_worlds, list_world_datapacks,
     rename_world, world_datapacks_dir, world_in_use, DatapackEntry, WorldSummary,
 };
-use super::instance::{get_instances_dir, validate_safe_id};
+use super::instance::{instance_root, validate_safe_id};
 
 // Listing parses every level.dat, deleting and zipping can touch gigabytes: all run off the main thread.
 #[command]
@@ -16,8 +16,7 @@ pub async fn list_instance_worlds_cmd(instance_id: String) -> Result<Vec<WorldSu
 
 fn list_worlds(instance_id: String) -> Result<Vec<WorldSummary>, String> {
     // Read-only listing is safe while the game is running.
-    validate_safe_id(&instance_id)?;
-    let instance_dir = get_instances_dir().join(&instance_id);
+    let instance_dir = instance_root(&instance_id)?;
     if !instance_dir.is_dir() {
         return Err(format!("E_INSTANCE_NOT_FOUND: {}", instance_id));
     }
@@ -33,7 +32,7 @@ pub fn rename_instance_world_cmd(
 ) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?;
-    let instance_dir = get_instances_dir().join(&instance_id);
+    let instance_dir = instance_root(&instance_id)?;
     rename_world(&instance_dir, &folder_name, &new_name).map_err(super::ctx("E_WORLD_RENAME_FAILED"))
 }
 
@@ -45,7 +44,7 @@ pub async fn delete_instance_world_cmd(instance_id: String, folder_name: String)
 fn delete_world_blocking(instance_id: String, folder_name: String) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("world"))?;
-    let instance_dir = get_instances_dir().join(&instance_id);
+    let instance_dir = instance_root(&instance_id)?;
     delete_world(&instance_dir, &folder_name).map_err(super::ctx("E_WORLD_DELETE_FAILED"))
 }
 
@@ -83,7 +82,7 @@ fn backup_world_blocking(instance_id: String, folder_name: String, target_zip_pa
         }
     }
 
-    let instance_dir = get_instances_dir().join(&instance_id);
+    let instance_dir = instance_root(&instance_id)?;
     backup_world(&instance_dir, &folder_name, &output_zip).map_err(super::ctx("E_BACKUP_FAILED"))
 }
 
@@ -91,8 +90,7 @@ fn backup_world_blocking(instance_id: String, folder_name: String, target_zip_pa
 pub async fn list_world_datapacks_cmd(instance_id: String, folder_name: String) -> Result<Vec<DatapackEntry>, String> {
     super::blocking(move || {
         // Read-only listing is safe while the game is running.
-        validate_safe_id(&instance_id)?;
-        let instance_dir = get_instances_dir().join(&instance_id);
+        let instance_dir = instance_root(&instance_id)?;
         list_world_datapacks(&instance_dir, &folder_name).map_err(super::ctx("E_DATAPACKS_READ_FAILED"))
     })
     .await
@@ -105,8 +103,7 @@ pub async fn delete_world_datapack_cmd(
     pack_name: String,
 ) -> Result<(), String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let instance_dir = get_instances_dir().join(&instance_id);
+        let instance_dir = instance_root(&instance_id)?;
         // While the game runs only the world it has open is off limits; no lease, since the game holds it.
         let _lease = if super::instance::is_game_running(&instance_id) {
             if world_in_use(&instance_dir, &folder_name).map_err(super::ctx("E_DATAPACK_DELETE_FAILED"))? {
@@ -123,8 +120,7 @@ pub async fn delete_world_datapack_cmd(
 
 #[command]
 pub fn open_world_datapacks_dir_cmd(instance_id: String, folder_name: String) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let instance_dir = get_instances_dir().join(&instance_id);
+    let instance_dir = instance_root(&instance_id)?;
     let dir = world_datapacks_dir(&instance_dir, &folder_name).map_err(super::ctx("E_DATAPACKS_FOLDER_MISSING"))?;
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]

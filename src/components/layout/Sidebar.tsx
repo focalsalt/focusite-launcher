@@ -11,7 +11,6 @@ import {
   LayoutGrid,
   Boxes,
   Box,
-  AlertTriangle,
   Settings,
   Plus,
   FolderDown,
@@ -19,6 +18,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { AccountDropdown } from "./AccountDropdown";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ui/context-menu";
 import { Tooltip, TooltipTrigger, TooltipContent, Tip } from "@/components/ui/tooltip";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import {
@@ -32,9 +32,10 @@ import {
   preloadCreateInstanceDialog,
   preloadImportModpackDialog,
 } from "@/lib/startupOrchestrator";
-import { sortForSidebar } from "@/lib/instanceOrder";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { UnconfiguredFolders } from "./UnconfiguredFolders";
+import type { UnconfiguredFolder } from "@/services/instanceService";
 
 interface SidebarProps {
   currentView: MainView;
@@ -51,6 +52,11 @@ interface SidebarProps {
   onCreateInstance?: () => void;
   onImportInstance?: () => void;
   runningInstances?: Record<string, RunningInstanceInfo>;
+  /** Entries of the right-click menu of an instance button. */
+  getInstanceMenu?: (instance: MinecraftInstance) => ContextMenuEntry[];
+  /** Called after a folder without config became an instance, so the list is read again. */
+  unconfiguredFolders: UnconfiguredFolder[];
+  onInstancesChanged: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -68,6 +74,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCreateInstance,
   onImportInstance,
   runningInstances = {},
+  getInstanceMenu,
+  unconfiguredFolders,
+  onInstancesChanged,
 }) => {
   const { t } = useI18n();
   const asideRef = useRef<HTMLElement>(null);
@@ -207,6 +216,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>{t.shell.instanceList}</span>
         </div>
         <div className="flex items-center gap-1">
+          <UnconfiguredFolders folders={unconfiguredFolders} onInstancesChanged={onInstancesChanged} />
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -254,7 +264,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-2xs text-slate-400">{t.shell.noInstances}</p>
           </div>
         ) : (
-          sortForSidebar(instances).map((inst) => {
+          instances.map((inst) => {
             const isSelected =
               currentView === "instance-detail" &&
               selectedInstanceId === inst.id;
@@ -262,8 +272,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const runningInfo = runningInstances[inst.id];
 
             return (
+              <ContextMenu key={inst.id} items={getInstanceMenu?.(inst) ?? []}>
               <div
-                key={inst.id}
                 id={`nav-item-inst-${inst.id}`}
                 className="relative w-full px-2"
               >
@@ -289,8 +299,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           alt={inst.name}
                           className="h-full w-full object-cover"
                         />
-                      ) : inst.needsSetup ? (
-                        <AlertTriangle className="h-4 w-4 shrink-0 text-warning-400" />
                       ) : (
                         <Box
                           className={cn(
@@ -327,11 +335,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       {inst.name}
                     </span>
                     <span className="truncate text-3xs text-slate-400 font-mono mt-0.5">
-                      {inst.needsSetup ? t.common.unknown : `${inst.loader} · ${inst.version}`}
+                      {`${inst.loader} · ${inst.version}`}
                     </span>
                   </div>
                 </button>
               </div>
+              </ContextMenu>
             );
           })
         )}

@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::AppHandle;
-use super::instance::{get_instances_dir, read_instance_config, validate_safe_id};
+use super::instance::{instance_root, read_instance_config};
 
 /// Largest amount of text returned for one file; bigger files are cut to their end.
 const MAX_READ_BYTES: usize = 5 * 1024 * 1024;
@@ -102,8 +102,7 @@ fn read_file(instance_dir: &Path, kind: &str, name: &str) -> Result<String, Stri
 #[tauri::command]
 pub async fn list_instance_log_files(instance_id: String) -> Result<Vec<LogFileEntry>, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let dir = get_instances_dir().join(&instance_id);
+        let dir = instance_root(&instance_id)?;
         if !dir.is_dir() {
             return Err(format!("E_INSTANCE_NOT_FOUND: {}", instance_id));
         }
@@ -115,8 +114,7 @@ pub async fn list_instance_log_files(instance_id: String) -> Result<Vec<LogFileE
 #[tauri::command]
 pub async fn read_instance_log_file(instance_id: String, kind: String, name: String) -> Result<String, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let dir = get_instances_dir().join(&instance_id);
+        let dir = instance_root(&instance_id)?;
         read_file(&dir, &kind, &name)
     })
     .await
@@ -125,8 +123,7 @@ pub async fn read_instance_log_file(instance_id: String, kind: String, name: Str
 /// Opens (or focuses) the log window of an instance; it shows live output while the game runs.
 #[tauri::command]
 pub async fn open_instance_log_window(app: AppHandle, instance_id: String) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let dir = get_instances_dir().join(&instance_id);
+    let dir = instance_root(&instance_id)?;
     let name = read_instance_config(&dir).map(|c| c.name).unwrap_or_else(|_| instance_id.clone());
     super::launch::ensure_or_create_log_window(&app, &instance_id, &name).map(|_| ())
 }

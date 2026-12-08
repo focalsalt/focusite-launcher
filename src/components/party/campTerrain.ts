@@ -516,6 +516,15 @@ export const generateTerrain = (v: Voxels, o: TerrainOptions): void => {
     (biome.sand === "red_sand" && (id === B.RED_SAND || id === B.COARSE_DIRT || (id >= B.TERRACOTTA0 && id < B.TERRACOTTA0 + TERRACOTTAS.length)));
   const cx = (o.x0 + o.x1) / 2;
   const cz = (o.z0 + o.z1) / 2;
+  /** The middle of the camp (fire, path, cushions) stays bare; its edge is ragged so the surroundings creep in, not stop at a line. */
+  const campClear = (x: number, z: number) => Math.hypot(x + 0.5 - cx, z + 0.5 - cz) <= CAMP_CLEAR + CAMP_FADE * hash(x, z, 7);
+  /** Old growth and pale garden ground is mostly podzol or pale moss, with ragged patches of grass between. */
+  const patchedTop = (x: number, z: number) => {
+    const px4 = (x + Math.floor(hash(x, z, 29) * 4)) >> 2;
+    const pz4 = (z + Math.floor(hash(x, z, 30) * 4)) >> 2;
+    const patched = biome.podzol ? B.PODZOL : biome.paleMoss ? B.PALE_MOSS : B.GRASS;
+    return hash(px4, pz4, 25) < 0.7 ? patched : B.GRASS;
+  };
   const heights = new Int16Array(v.W * v.D);
   const flatness = new Float32Array(v.W * v.D);
   for (let z = 0; z < v.D; z++) {
@@ -559,11 +568,7 @@ export const generateTerrain = (v: Voxels, o: TerrainOptions): void => {
         if (cell !== M.SOLID) continue;
         if (h === 0) h = y + 1;
         const depth = h - 1 - y;
-        // Old growth and pale garden ground is mostly podzol or pale moss, with ragged patches of grass between.
-        const px4 = (x + Math.floor(hash(x, z, 29) * 4)) >> 2;
-        const pz4 = (z + Math.floor(hash(x, z, 30) * 4)) >> 2;
-        const patched = biome.podzol ? B.PODZOL : biome.paleMoss ? B.PALE_MOSS : B.GRASS;
-        const top = hash(px4, pz4, 25) < 0.7 ? patched : B.GRASS;
+        const top = patchedTop(x, z);
         const beach = !biome.marsh && !biome.sand && h <= o.seaY + 1;
         const ground = biome.mud ? B.MUD : depth === 0 && v.get(x, y + 1, z) !== B.WATER ? top : B.DIRT;
         let block: number = beach ? (depth < 3 ? B.SAND : B.STONE) : depth > 3 ? B.STONE : ground;
@@ -576,6 +581,16 @@ export const generateTerrain = (v: Voxels, o: TerrainOptions): void => {
         v.set(x, y, z, block);
       }
       heights[col] = h;
+    }
+  }
+
+  // The island's podzol or pale moss ground gets the same grass patches as the land around it, outside the bare middle.
+  if (biome.podzol || biome.paleMoss) {
+    const ground = biome.podzol ? B.PODZOL : B.PALE_MOSS;
+    for (let z = o.z0; z < o.z1; z++) {
+      for (let x = o.x0; x < o.x1; x++) {
+        if (v.get(x, o.groundY - 1, z) === ground && !campClear(x, z)) v.set(x, o.groundY - 1, z, patchedTop(x, z));
+      }
     }
   }
 
@@ -639,7 +654,8 @@ export const generateTerrain = (v: Voxels, o: TerrainOptions): void => {
   const pick = <T>(list: readonly T[], roll: number): T => list[Math.floor(roll * list.length)];
   for (let z = 0; z < v.D; z++) {
     for (let x = 0; x < v.W; x++) {
-      if (x >= o.x0 && x < o.x1 && z >= o.z0 && z < o.z1) continue;
+      // On the island only the bare middle is skipped; plants creep in beyond its ragged edge (path, cushions and logs stay: not soil / not air).
+      if (x >= o.x0 && x < o.x1 && z >= o.z0 && z < o.z1 && campClear(x, z)) continue;
       const h = heights[z * v.W + x];
       if (!soil(v.get(x, h - 1, z)) || v.get(x, h, z) !== B.AIR) continue;
       const plants: CampBiome["plants"] = biome.plants;
@@ -695,7 +711,7 @@ export const generateTerrain = (v: Voxels, o: TerrainOptions): void => {
   for (let z = 0; z < v.D; z++) {
     for (let x = 0; x < v.W; x++) {
       const inIsland = x >= o.x0 && x < o.x1 && z >= o.z0 && z < o.z1;
-      if (inIsland && Math.hypot(x + 0.5 - cx, z + 0.5 - cz) <= CAMP_CLEAR + CAMP_FADE * hash(x, z, 7)) continue;
+      if (inIsland && campClear(x, z)) continue;
       const y = v.top(x, z);
       const below = v.get(x, y - 1, z);
       if (y === 0 || below === B.WATER || v.get(x, y, z) !== B.AIR) continue;

@@ -6,9 +6,11 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { I18nProvider } from "./i18n";
 import "./index.css";
 import { themeService } from "./services/themeService";
+import { hideNativeContextMenu } from "./lib/nativeContextMenu";
 
 // Paint the remembered theme before the first render to avoid a color flash.
 themeService.applyCachedTheme();
+hideNativeContextMenu();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

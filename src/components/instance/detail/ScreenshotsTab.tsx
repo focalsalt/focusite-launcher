@@ -3,13 +3,19 @@ import React, { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { instanceService } from "@/services/instanceService";
-import { Camera, ChevronLeft, ChevronRight, FolderOpen } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Copy, ExternalLink, FolderOpen, ImagePlus, Trash2 } from "lucide-react";
 import { toAssetSrc } from "@/lib/assetUrl";
 import type { MinecraftInstance } from "@/types/navigation";
 import type { ScreenshotFileInfo } from "@/services/instanceService";
 import { FramelessEmptyState, tabContentVariants } from "./shared";
 import { useI18n } from "@/i18n";
 import { Tip } from "@/components/ui/tooltip";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ui/context-menu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { copyImageToClipboard } from "@/lib/copyImage";
+import { toUserMessage } from "@/lib/errorMessage";
+import { toast } from "@/lib/toast";
+import { useLastValue } from "@/lib/useExitMount";
 import { cn } from "@/lib/utils";
 
 /** Shows a pulsing placeholder until the image has loaded, then fades it in. Only mounted for nearby cards. */
@@ -37,12 +43,52 @@ interface ScreenshotsTabProps {
   instance: MinecraftInstance;
   screenshots: ScreenshotFileInfo[];
   tabDirection: number;
+  /** Lists the folder again after a screenshot was deleted. */
+  onChanged: () => void;
+  /** Makes the screenshot at `path` the instance's background image. */
+  onSetBackground: (path: string) => Promise<void>;
   ref?: React.Ref<HTMLDivElement>;
 }
 
-export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screenshots, tabDirection, ref }: ScreenshotsTabProps) => {
+const fileNameOf = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screenshots, tabDirection, onChanged, onSetBackground, ref }: ScreenshotsTabProps) => {
   const { t } = useI18n();
   const [currentScreenshotIdx, setCurrentScreenshotIdx] = useState<number>(0);
+  const [deleteTarget, setDeleteTarget] = useState<ScreenshotFileInfo | null>(null);
+  const shownDeleteTarget = useLastValue(deleteTarget);
+
+  const shotMenu = (sc: ScreenshotFileInfo): ContextMenuEntry[] => [
+    {
+      label: t.contextMenu.openImage,
+      icon: ExternalLink,
+      onSelect: () => instanceService.openInstanceScreenshot(instance.id, fileNameOf(sc.path)).catch((err) => toast(toUserMessage(err), "error")),
+    },
+    { label: t.contextMenu.setAsBackground, icon: ImagePlus, onSelect: () => void onSetBackground(sc.path) },
+    {
+      label: t.contextMenu.copyImage,
+      icon: Copy,
+      onSelect: () =>
+        copyImageToClipboard(toAssetSrc(sc.path) ?? sc.path).then(
+          () => toast(t.contextMenu.imageCopied, "success"),
+          (err) => toast(t.contextMenu.imageCopyFailed(toUserMessage(err)), "error"),
+        ),
+    },
+    { separator: true },
+    { label: t.contextMenu.deleteScreenshot, icon: Trash2, danger: true, onSelect: () => setDeleteTarget(sc) },
+  ];
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    try {
+      await instanceService.deleteInstanceScreenshot(instance.id, fileNameOf(target.path));
+      onChanged();
+    } catch (err) {
+      toast(t.errors.deleteFailed(toUserMessage(err)), "error");
+    }
+  };
 
   // Arrow keys switch screenshots while this tab is mounted.
   useEffect(() => {
@@ -142,8 +188,8 @@ export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screen
                         const isCurrent = diff === 0;
 
                         return (
+                          <ContextMenu key={sc.path} items={() => shotMenu(sc)}>
                           <motion.div
-                            key={sc.path}
                             onClick={() => setCurrentScreenshotIdx(idx)}
                             initial={false}
                             animate={{
@@ -166,6 +212,7 @@ export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screen
                               </div>
                             )}
                           </motion.div>
+                          </ContextMenu>
                         );
                       })}
                     </div>
@@ -199,6 +246,32 @@ export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screen
                     {t.shots.openFolder}
                   </Button>
                 </div>
+
+                <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+                  <DialogContent onClose={() => setDeleteTarget(null)} className="max-w-sm">
+                    <DialogHeader>
+                      <DialogTitle className="flex items-center gap-2 text-danger-400">
+                        <Trash2 className="h-4 w-4" />
+                        {t.contextMenu.deleteScreenshotTitle}
+                      </DialogTitle>
+                    </DialogHeader>
+                    <p className="text-xs leading-relaxed text-slate-300">{t.contextMenu.deleteScreenshotBody(shownDeleteTarget?.name ?? "")}</p>
+                    <div className="flex justify-end gap-2 pt-3">
+                      <Button type="button" variant="outline" size="sm" onClick={() => setDeleteTarget(null)} className="text-xs">
+                        {t.common.cancel}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => void confirmDelete()}
+                        className="bg-danger-600 hover:bg-danger-700 text-on-solid text-xs font-semibold"
+                      >
+                        {t.common.delete}
+                      </Button>
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </motion.div>
   );
 };

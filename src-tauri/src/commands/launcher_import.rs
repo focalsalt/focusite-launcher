@@ -503,6 +503,7 @@ fn import_into(
         missing_mods: Vec::new(),
         is_completed: true,
         imported,
+        skipped_links: 0,
     })
 }
 

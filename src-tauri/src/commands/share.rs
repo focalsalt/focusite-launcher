@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::instance::{get_instances_dir, read_instance_config, resolve_custom_jar, validate_safe_id};
+use super::instance::{instance_root, read_instance_config, resolve_custom_jar, validate_safe_id};
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
 
@@ -148,8 +148,7 @@ async fn fill_from_modrinth(mods: &mut [ShareModDto]) -> Result<(), String> {
 /// What other members need to build a matching instance. A Modrinth failure only leaves the mods "unknown".
 #[tauri::command]
 pub async fn instance_share_spec(instance_id: String) -> Result<ShareSpecDto, String> {
-    validate_safe_id(&instance_id)?;
-    let dir = get_instances_dir().join(&instance_id);
+    let dir = instance_root(&instance_id)?;
     let (cfg, mut mods, custom_jar) = super::blocking({
         let dir = dir.clone();
         move || {
@@ -247,7 +246,7 @@ pub async fn instance_find_match(spec: ShareSpecDto) -> Result<ShareMatchDto, St
             if !same_base {
                 continue;
             }
-            let dir = get_instances_dir().join(&inst.id);
+            let Ok(dir) = instance_root(&inst.id) else { continue };
             // One unreadable instance must not stop the others from matching.
             let Ok(cfg) = read_instance_config(&dir) else { continue };
             let same_loader = if spec.loader.eq_ignore_ascii_case("custom") {
@@ -279,7 +278,7 @@ pub async fn instance_find_match(spec: ShareSpecDto) -> Result<ShareMatchDto, St
 pub async fn instance_share_files(instance_id: String) -> Result<HashMap<String, String>, String> {
     validate_safe_id(&instance_id)?;
     super::blocking(move || {
-        let dir = get_instances_dir().join(&instance_id);
+        let dir = instance_root(&instance_id)?;
         let cfg = read_instance_config(&dir)?;
         let mut files = HashMap::new();
         if cfg.loader.eq_ignore_ascii_case("custom") {
@@ -332,8 +331,7 @@ pub async fn instance_create_from_share(spec: ShareSpecDto, jar_path: Option<Str
 /// Downloads everything a new instance needs to start (game files, loader, Java) without launching it.
 #[tauri::command]
 pub async fn instance_provision(app: tauri::AppHandle, instance_id: String) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let dir = get_instances_dir().join(&instance_id);
+    let dir = instance_root(&instance_id)?;
     let cfg = super::blocking({
         let dir = dir.clone();
         move || read_instance_config(&dir)

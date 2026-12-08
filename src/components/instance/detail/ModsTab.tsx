@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { FolderOpen, Package, ShoppingBag } from "lucide-react";
 import { SelectButton, SelectionBar, useFileSelection } from "./SelectionBar";
 import { Button } from "@/components/ui/button";
@@ -150,7 +150,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                           description={t.mods.emptyDesc}
                         />
                       ) : (
-                        <div className="space-y-1.5">
+                        <AnimatePresence initial={false}>
                           {mods.map((mod) => (
                             <ModItem
                               key={mod.filename}
@@ -165,7 +165,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                               onSelect={sel.toggle}
                             />
                           ))}
-                        </div>
+                        </AnimatePresence>
                       )
                     ) : coremods.length === 0 ? (
                       <FramelessEmptyState
@@ -174,7 +174,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyCoreDesc}
                       />
                     ) : (
-                      <div className="space-y-1.5">
+                      <AnimatePresence initial={false}>
                         {coremods.map((mod) => (
                           <ModItem
                             key={mod.filename}
@@ -186,7 +186,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             onSelect={sel.toggle}
                           />
                         ))}
-                      </div>
+                      </AnimatePresence>
                     )}
                   </>
                 ) : (
@@ -229,7 +229,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyDesc2}
                       />
                     ) : (
-                      <div className="space-y-1.5">
+                      <AnimatePresence initial={false}>
                         {mods.map((mod) => (
                           <ModItem
                             key={mod.filename}
@@ -244,7 +244,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             onSelect={sel.toggle}
                           />
                         ))}
-                      </div>
+                      </AnimatePresence>
                     )}
                   </>
                 )}

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,6 +24,16 @@ export const DeleteInstanceDialog: React.FC<DeleteInstanceDialogProps> = ({
 }) => {
   const { t } = useI18n();
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [isLinked, setIsLinked] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    instanceService.isInstanceFolderLink(instance.id).then((v) => alive && setIsLinked(v)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, instance.id]);
 
   const handleDeleteInstance = async () => {
     setIsDeleting(true);
@@ -57,6 +67,7 @@ export const DeleteInstanceDialog: React.FC<DeleteInstanceDialogProps> = ({
             {t.inst.deleteBody2}
           </p>
           <p className="text-slate-400">{t.inst.casNotAffected}</p>
+          {isLinked && <p className="text-warning-300">{t.inst.deleteLinked}</p>}
         </div>
         <div className="flex justify-end gap-2 pt-3">
           <Button

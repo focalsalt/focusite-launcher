@@ -158,16 +158,20 @@ pub fn parse_level_dat(folder_path: &Path) -> Result<WorldSummary, CoreError> {
     })
 }
 
+/// The folder that holds an instance's worlds: `minecraft/saves`, or `saves` right under the instance for
+/// layouts that have no `minecraft` folder. Used by the world list and by the folder watcher, so both agree.
+pub fn saves_dir(instance_dir: &Path) -> PathBuf {
+    let p1 = instance_dir.join("minecraft").join("saves");
+    if p1.is_dir() {
+        p1
+    } else {
+        instance_dir.join("saves")
+    }
+}
+
 /// Lists all worlds in an instance's saves folder.
 pub fn list_instance_worlds(instance_dir: &Path) -> Result<Vec<WorldSummary>, CoreError> {
-    let saves_dir = {
-        let p1 = instance_dir.join("minecraft").join("saves");
-        if p1.is_dir() {
-            p1
-        } else {
-            instance_dir.join("saves")
-        }
-    };
+    let saves_dir = saves_dir(instance_dir);
 
     if !saves_dir.is_dir() {
         return Ok(Vec::new());

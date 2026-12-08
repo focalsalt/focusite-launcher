@@ -142,7 +142,8 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
             <input
               type="checkbox"
-              checked={isChecked(e.path)}
+              checked={!e.isLink && isChecked(e.path)}
+              disabled={e.isLink}
               ref={(el) => {
                 if (el) el.indeterminate = isPartial(e.path);
               }}
@@ -153,7 +154,9 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
               {e.name}
               {e.isDir ? "/" : ""}
             </span>
-            <span className="shrink-0 font-mono text-2xs text-slate-400">{formatBytes(e.sizeBytes)}</span>
+            <span className="shrink-0 font-mono text-2xs text-slate-400">
+              {e.isLink ? t.exportInst.linkNotIncluded : formatBytes(e.sizeBytes)}
+            </span>
           </label>
         </div>
         {expanded.has(e.path) &&

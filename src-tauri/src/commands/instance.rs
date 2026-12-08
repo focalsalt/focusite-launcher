@@ -79,9 +79,6 @@ pub struct InstanceSummaryDto {
     pub mod_count: usize,
     #[serde(rename = "isFavorite")]
     pub is_favorite: bool,
-    /// The folder has no config of ours yet: the user must pick version and loader before using it.
-    #[serde(rename = "needsSetup", default)]
-    pub needs_setup: bool,
     #[serde(rename = "showLogOnLaunch", default)]
     pub show_log_on_launch: bool,
     #[serde(rename = "windowWidth", default, skip_serializing_if = "Option::is_none")]
@@ -193,40 +190,17 @@ pub struct ScreenshotFileDto {
 
 /// Validates that a file name is safe and does not contain path traversal characters.
 pub fn validate_safe_filename(name: &str) -> Result<(), String> {
-    if name.trim().is_empty() {
-        return Err("E_FILE_NAME_EMPTY".into());
-    }
-    if name.contains('/') || name.contains('\\') || name.contains("..") {
-        return Err("E_FILE_NAME_TRAVERSAL".into());
-    }
-    Ok(())
+    focusite_core::instance_path::validate_file_name(name).map_err(String::from)
 }
 
 /// Validates that an instance ID/name is safe and does not contain path traversal characters.
 pub fn validate_safe_id(id: &str) -> Result<(), String> {
-    if id.trim().is_empty() {
-        return Err("E_NAME_EMPTY".into());
-    }
-    if id.contains('/') || id.contains('\\') || id.contains("..") {
-        return Err("E_NAME_TRAVERSAL".into());
-    }
-    let forbidden = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
-    if id.chars().any(|c| forbidden.contains(&c) || c.is_control()) {
-        return Err("E_NAME_FORBIDDEN_CHAR".into());
-    }
-    // Windows silently strips trailing dots/spaces and reserves device names.
-    if id.ends_with('.') || id.ends_with(' ') {
-        return Err("E_NAME_TRAILING".into());
-    }
-    let stem = id.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
-    const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-    if RESERVED.contains(&stem.as_str()) {
-        return Err("E_NAME_RESERVED".into());
-    }
-    Ok(())
+    focusite_core::instance_path::validate_instance_id(id).map_err(String::from)
+}
+
+/// The folder of instance `id`. The only way a name from outside becomes an instance path: it is validated first.
+pub fn instance_root(id: &str) -> Result<focusite_core::instance_path::InstanceDir, String> {
+    focusite_core::instance_path::instance_root(&get_instances_dir(), id).map_err(String::from)
 }
 
 /// Resolves the base directory where Minecraft instances reside: the user-chosen folder,
@@ -378,7 +352,6 @@ pub fn convert_disk_config_to_summary(folder: &Path, config: InstanceDiskConfig)
         icon_updated_at: config.icon_updated_at,
         background_path,
         mod_count,
-        needs_setup: false,
         is_favorite: config.is_favorite,
         show_log_on_launch: config.show_log_on_launch,
         window_width: config.window_width,
@@ -423,8 +396,49 @@ pub async fn list_instances() -> Result<Vec<InstanceSummaryDto>, String> {
     super::blocking(list_instances_blocking).await
 }
 
+/// What the instance page lists from disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentKind {
+    Mods,
+    Coremods,
+    Worlds,
+    Resourcepacks,
+    Shaderpacks,
+    Screenshots,
+}
+
+/// The folder behind one list of the instance page, for an instance with these capabilities; `None` when the
+/// version has no such folder. The list commands and the folder watcher both ask here, so they never disagree.
+pub fn content_dir(inst_dir: &Path, caps: &VersionCapabilities, kind: ContentKind) -> Option<PathBuf> {
+    let game = inst_dir.join("minecraft");
+    match kind {
+        ContentKind::Mods => Some(game.join("mods")),
+        ContentKind::Coremods => Some(game.join("coremods")),
+        ContentKind::Screenshots => Some(game.join("screenshots")),
+        ContentKind::Worlds => Some(focusite_core::world::saves_dir(inst_dir)),
+        ContentKind::Resourcepacks => match caps.pack_folder_kind {
+            PackFolderKind::TexturePacks => Some(game.join("texturepacks")),
+            PackFolderKind::ResourcePacks => Some(game.join("resourcepacks")),
+            PackFolderKind::Hidden => None,
+        },
+        ContentKind::Shaderpacks => caps.supports_shaderpacks.then(|| game.join("shaderpacks")),
+    }
+}
+
+/// The folders worth watching while the instance page is open: the ones the page shows for this version.
+pub fn watched_dirs(inst_dir: &Path, caps: &VersionCapabilities) -> Vec<(ContentKind, PathBuf)> {
+    use ContentKind::*;
+    [Mods, Coremods, Worlds, Resourcepacks, Shaderpacks, Screenshots]
+        .into_iter()
+        // Core mods only have a tab on the old dual-list layout.
+        .filter(|k| *k != Coremods || matches!(caps.mods_tab_mode, focusite_core::instance::ModsTabMode::LegacyDualNav))
+        .filter_map(|k| content_dir(inst_dir, caps, k).map(|dir| (k, dir)))
+        .collect()
+}
+
 /// Dot-folders and folders carrying the Windows "hidden" attribute are not instances.
-fn is_hidden_dir(path: &Path) -> bool {
+pub fn is_hidden_dir(path: &Path) -> bool {
     if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
         return true;
     }
@@ -458,20 +472,9 @@ pub fn list_instances_blocking() -> Result<Vec<InstanceSummaryDto>, String> {
 
     let mut instances = Vec::new();
     for folder in folders {
-        // A folder without our config (another launcher's instance, a damaged config) is listed as
-        // "needs setup" and left untouched until the user picks its version and loader.
+        // A folder without our config (another launcher's instance, a damaged config) is not listed here;
+        // `list_unconfigured_folders` reports it so the user can set it up or ignore it.
         let Ok(config) = read_instance_config(&folder) else {
-            // Not an instance: it must hold a `minecraft` game folder.
-            if !folder.join("minecraft").is_dir() {
-                continue;
-            }
-            let name = folder
-                .file_name()
-                .map(|f| f.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let mut summary = convert_disk_config_to_summary(&folder, new_disk_config(&name, &name, "", "Vanilla", None));
-            summary.needs_setup = true;
-            instances.push(summary);
             continue;
         };
 
@@ -489,6 +492,115 @@ pub fn list_instances_blocking() -> Result<Vec<InstanceSummaryDto>, String> {
     }
 
     Ok(instances)
+}
+
+const IGNORE_FILE: &str = "ignore_folder.json";
+static IGNORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Serialize, Deserialize, Default)]
+struct IgnoreFile {
+    #[serde(default)]
+    folders: Vec<String>,
+}
+
+/// A folder in the instances directory that holds a game folder but no config of ours.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnconfiguredFolderDto {
+    /// The raw folder name; it may not be a valid instance id (trailing dot, ...), so it is never joined to a path here.
+    pub id: String,
+    pub ignored: bool,
+}
+
+fn ignore_path() -> PathBuf {
+    super::get_app_data_dir().join(IGNORE_FILE)
+}
+
+fn read_ignored() -> Result<Vec<String>, String> {
+    let text = match fs::read_to_string(ignore_path()) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("E_IGNORE_LIST_READ_FAILED: {e}")),
+    };
+    super::check_schema(&text, IGNORE_FILE)?;
+    // A damaged list only brings the warnings back.
+    Ok(serde_json::from_str::<IgnoreFile>(&text).map(|f| f.folders).unwrap_or_default())
+}
+
+fn write_ignored(folders: &[String]) -> Result<(), String> {
+    let json = super::to_versioned_json(&IgnoreFile { folders: folders.to_vec() })
+        .map_err(super::ctx("E_IGNORE_LIST_WRITE_FAILED"))?;
+    super::atomic_write(&ignore_path(), json.as_bytes()).map_err(super::ctx("E_IGNORE_LIST_WRITE_FAILED"))
+}
+
+/// Names of the folders that are not instances yet. Raw names from `read_dir`: enumeration never goes through
+/// `instance_root`, so a folder with an invalid name still shows up.
+fn unconfigured_names() -> Vec<String> {
+    let Ok(entries) = fs::read_dir(get_instances_dir()) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && !is_hidden_dir(p) && p.join("minecraft").is_dir() && read_instance_config(p).is_err())
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .collect()
+}
+
+/// The ignored names that still belong to an unconfigured folder; the rest are dropped.
+fn prune_ignored(stored: &[String], present: &[String]) -> Vec<String> {
+    stored.iter().filter(|s| present.contains(s)).cloned().collect()
+}
+
+fn list_unconfigured_blocking() -> Result<Vec<UnconfiguredFolderDto>, String> {
+    let _guard = IGNORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut names = unconfigured_names();
+    names.sort_by_key(|n| n.to_lowercase());
+    let stored = read_ignored()?;
+    let kept = prune_ignored(&stored, &names);
+    if kept.len() != stored.len() {
+        let _ = write_ignored(&kept);
+    }
+    Ok(names
+        .into_iter()
+        .map(|id| UnconfiguredFolderDto { ignored: kept.contains(&id), id })
+        .collect())
+}
+
+fn set_folder_ignored_blocking(name: String, ignored: bool) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("E_INSTANCE_NOT_FOUND".into());
+    }
+    let _guard = IGNORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut folders = read_ignored()?;
+    folders.retain(|f| f != &name);
+    if ignored {
+        folders.push(name);
+    }
+    write_ignored(&folders)
+}
+
+/// Folders that hold a game folder but no config, with whether the user chose to ignore them.
+#[tauri::command]
+pub async fn list_unconfigured_folders() -> Result<Vec<UnconfiguredFolderDto>, String> {
+    super::blocking(list_unconfigured_blocking).await
+}
+
+#[tauri::command]
+pub async fn set_unconfigured_folder_ignored(name: String, ignored: bool) -> Result<(), String> {
+    super::blocking(move || set_folder_ignored_blocking(name, ignored)).await
+}
+
+#[cfg(test)]
+mod ignore_tests {
+    use super::prune_ignored;
+
+    #[test]
+    fn prune_drops_names_that_are_gone() {
+        let stored = vec!["a".to_string(), "b.".to_string(), "gone".to_string()];
+        let present = vec!["b.".to_string(), "a".to_string(), "new".to_string()];
+        assert_eq!(prune_ignored(&stored, &present), vec!["a".to_string(), "b.".to_string()]);
+    }
 }
 
 /// Folder inside an instance that keeps the custom loader jars the user has added.
@@ -546,8 +658,7 @@ pub fn resolve_custom_jar(inst_dir: &Path, cfg: &InstanceDiskConfig) -> Result<(
 /// Lists the jars stored in an instance's `custom_jar` folder (sorted by name).
 #[tauri::command]
 pub fn list_custom_jars(instance_id: String) -> Result<Vec<String>, String> {
-    validate_safe_id(&instance_id)?;
-    let dir = get_instances_dir().join(&instance_id).join(CUSTOM_JAR_DIR);
+    let dir = instance_root(&instance_id)?.join(CUSTOM_JAR_DIR);
     let mut names: Vec<String> = match fs::read_dir(&dir) {
         Ok(rd) => rd
             .flatten()
@@ -573,7 +684,7 @@ fn save_custom_jar_blocking(instance_id: String, name: String, bytes: Vec<u8>) -
     if bytes.is_empty() {
         return Err("E_JAR_EMPTY".into());
     }
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -597,7 +708,7 @@ pub async fn create_instance(
 ) -> Result<InstanceSummaryDto, String> {
     // These end up in file paths, and a shared world (another player) can supply them.
     for field in [Some(version.as_str()), Some(loader.as_str()), loader_version.as_deref()].into_iter().flatten() {
-        validate_safe_id(field).map_err(|_| "E_VERSION_UNSAFE_CHAR".to_string())?;
+        focusite_core::instance_path::validate_path_segment(field).map_err(|_| "E_VERSION_UNSAFE_CHAR".to_string())?;
     }
     // A custom loader jar is checked before anything is written, so a bad jar leaves no folder behind.
     let custom_jar = if loader == "Custom" {
@@ -661,8 +772,7 @@ pub fn setup_instance(
     loader: String,
     loader_version: Option<String>,
 ) -> Result<InstanceSummaryDto, String> {
-    validate_safe_id(&instance_id)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -701,7 +811,7 @@ pub fn rename_instance(
     }
 
     let base_dir = get_instances_dir();
-    let current_dir = base_dir.join(&current_id);
+    let current_dir = instance_root(&current_id)?;
     if !current_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -735,12 +845,12 @@ pub fn rename_instance(
         } else {
             config.name = new_name;
             write_instance_config(&current_dir, &config)?;
-            current_dir
+            current_dir.into_path_buf()
         }
     } else {
         config.name = new_name;
         write_instance_config(&current_dir, &config)?;
-        current_dir
+        current_dir.into_path_buf()
     };
 
     Ok(convert_disk_config_to_summary(&target_dir, config))
@@ -765,7 +875,7 @@ pub fn update_instance_settings(
 ) -> Result<InstanceSummaryDto, String> {
     validate_safe_id(&instance_id)?;
     let _lease = acquire_lease(&instance_id, Purpose::Other("settings"))?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -836,7 +946,7 @@ pub async fn duplicate_instance(
 
 fn duplicate_instance_blocking(source_id: &str, new_name: Option<String>) -> Result<InstanceSummaryDto, String> {
     let base_dir = get_instances_dir();
-    let src_dir = base_dir.join(source_id);
+    let src_dir = instance_root(source_id)?;
     if !src_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -894,6 +1004,12 @@ fn copy_dir_recursive_with_hardlink(src: &Path, dst: &Path) -> Result<(), String
     Ok(())
 }
 
+/// Whether the folder of instance `id` is a symlink or junction: deleting the instance then removes only the link.
+#[tauri::command]
+pub fn instance_folder_is_link(id: String) -> Result<bool, String> {
+    Ok(instance_root(&id)?.is_link())
+}
+
 #[tauri::command]
 pub async fn delete_instance(app_handle: AppHandle, id: String) -> Result<(), String> {
     validate_safe_id(&id)?;
@@ -915,7 +1031,7 @@ pub async fn delete_instance(app_handle: AppHandle, id: String) -> Result<(), St
         }
     }
 
-    let inst_dir = get_instances_dir().join(&id);
+    let inst_dir = instance_root(&id)?;
     super::blocking(move || {
         if inst_dir.exists() {
             fs::remove_dir_all(inst_dir).map_err(super::ctx("E_INSTANCE_DELETE_FAILED"))?;
@@ -937,8 +1053,7 @@ fn set_instance_icon_from_file_blocking(
     instance_id: String,
     source_image_path: String,
 ) -> Result<InstanceSummaryDto, String> {
-    validate_safe_id(&instance_id)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -975,8 +1090,7 @@ pub fn set_instance_preset_icon(
     // Pixel art rendered by the launcher UI; when absent the flat-colour fallback below is used.
     png_bytes: Option<Vec<u8>>,
 ) -> Result<InstanceSummaryDto, String> {
-    validate_safe_id(&instance_id)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -1050,8 +1164,7 @@ pub fn set_instance_preset_icon(
 
 #[tauri::command]
 pub fn reset_instance_icon(instance_id: String) -> Result<InstanceSummaryDto, String> {
-    validate_safe_id(&instance_id)?;
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     if !inst_dir.is_dir() {
         return Err("E_INSTANCE_NOT_FOUND".into());
     }
@@ -1072,8 +1185,7 @@ pub fn reset_instance_icon(instance_id: String) -> Result<InstanceSummaryDto, St
 
 #[tauri::command]
 pub fn open_instance_directory(instance_id: String, target: String) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let base = get_instances_dir().join(&instance_id);
+    let base = instance_root(&instance_id)?;
     let mc_dir = base.join("minecraft");
 
     let path = match target.as_str() {
@@ -1096,7 +1208,7 @@ pub fn open_instance_directory(instance_id: String, target: String) -> Result<()
             }
         }
         "minecraft" => mc_dir,
-        _ => base,
+        _ => base.into_path_buf(),
     };
 
     if !path.exists() {
@@ -1165,9 +1277,7 @@ fn scan_folder_mods(mods_dir: &Path) -> Result<Vec<ModFileDto>, String> {
 
 #[tauri::command]
 pub fn toggle_mod_state(instance_id: String, filename: String, enabled: bool) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let mods_dir = get_instances_dir()
-        .join(&instance_id)
+    let mods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("mods");
     toggle_folder_mod_state(&mods_dir, &filename, enabled)
@@ -1175,9 +1285,7 @@ pub fn toggle_mod_state(instance_id: String, filename: String, enabled: bool) ->
 
 #[tauri::command]
 pub fn toggle_coremod_state(instance_id: String, filename: String, enabled: bool) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let coremods_dir = get_instances_dir()
-        .join(&instance_id)
+    let coremods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("coremods");
     toggle_folder_mod_state(&coremods_dir, &filename, enabled)
@@ -1185,9 +1293,7 @@ pub fn toggle_coremod_state(instance_id: String, filename: String, enabled: bool
 
 #[tauri::command]
 pub fn list_instance_mods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
-    validate_safe_id(&instance_id)?;
-    let mods_dir = get_instances_dir()
-        .join(&instance_id)
+    let mods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("mods");
     scan_folder_mods(&mods_dir)
@@ -1195,9 +1301,7 @@ pub fn list_instance_mods(instance_id: String) -> Result<Vec<ModFileDto>, String
 
 #[tauri::command]
 pub fn list_instance_coremods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
-    validate_safe_id(&instance_id)?;
-    let coremods_dir = get_instances_dir()
-        .join(&instance_id)
+    let coremods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("coremods");
     scan_folder_mods(&coremods_dir)
@@ -1205,7 +1309,7 @@ pub fn list_instance_coremods(instance_id: String) -> Result<Vec<ModFileDto>, St
 
 /// Folder behind `mods`, `coremods`, `resourcepacks` or `shaderpacks`.
 fn instance_files_dir(instance_id: &str, kind: &str) -> Result<PathBuf, String> {
-    let base_dir = get_instances_dir().join(instance_id);
+    let base_dir = instance_root(instance_id)?;
     let mc_dir = base_dir.join("minecraft");
     match kind {
         "mods" | "coremods" | "shaderpacks" => Ok(mc_dir.join(kind)),
@@ -1296,15 +1400,12 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
 
 #[tauri::command]
 pub fn list_instance_resourcepacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
-    validate_safe_id(&instance_id)?;
-    let base_dir = get_instances_dir().join(&instance_id);
+    let base_dir = instance_root(&instance_id)?;
     let config = read_instance_config(&base_dir)?;
     let caps = VersionCapabilities::from_mc_version(&config.version);
 
-    let pack_dir = match caps.pack_folder_kind {
-        PackFolderKind::TexturePacks => base_dir.join("minecraft").join("texturepacks"),
-        PackFolderKind::ResourcePacks => base_dir.join("minecraft").join("resourcepacks"),
-        PackFolderKind::Hidden => return Ok(Vec::new()),
+    let Some(pack_dir) = content_dir(&base_dir, &caps, ContentKind::Resourcepacks) else {
+        return Ok(Vec::new());
     };
 
     scan_pack_folder(&pack_dir)
@@ -1312,24 +1413,19 @@ pub fn list_instance_resourcepacks(instance_id: String) -> Result<Vec<PackFileDt
 
 #[tauri::command]
 pub fn list_instance_shaderpacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
-    validate_safe_id(&instance_id)?;
-    let base_dir = get_instances_dir().join(&instance_id);
+    let base_dir = instance_root(&instance_id)?;
     let config = read_instance_config(&base_dir)?;
     let caps = VersionCapabilities::from_mc_version(&config.version);
 
-    if !caps.supports_shaderpacks {
+    let Some(shader_dir) = content_dir(&base_dir, &caps, ContentKind::Shaderpacks) else {
         return Ok(Vec::new());
-    }
-
-    let shader_dir = base_dir.join("minecraft").join("shaderpacks");
+    };
     scan_pack_folder(&shader_dir)
 }
 
 #[tauri::command]
 pub fn list_instance_screenshots(instance_id: String) -> Result<Vec<ScreenshotFileDto>, String> {
-    validate_safe_id(&instance_id)?;
-    let screenshots_dir = get_instances_dir()
-        .join(&instance_id)
+    let screenshots_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("screenshots");
 
@@ -1369,9 +1465,73 @@ pub fn list_instance_screenshots(instance_id: String) -> Result<Vec<ScreenshotFi
     Ok(screenshots)
 }
 
+/// A screenshot inside `dir`: only a bare image file name is accepted, never a path.
+fn screenshot_file(dir: &Path, file_name: &str) -> Result<PathBuf, String> {
+    validate_safe_filename(file_name)?;
+    let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return Err("E_SCREENSHOT_NOT_FOUND".into());
+    }
+    Ok(dir.join(file_name))
+}
+
+fn screenshots_dir(instance_id: &str) -> Result<PathBuf, String> {
+    Ok(instance_root(instance_id)?.join("minecraft").join("screenshots"))
+}
+
+/// Opens one screenshot in the system's default image viewer.
+#[tauri::command]
+pub fn open_instance_screenshot(instance_id: String, file_name: String) -> Result<(), String> {
+    let path = screenshot_file(&screenshots_dir(&instance_id)?, &file_name)?;
+    if !path.is_file() {
+        return Err("E_SCREENSHOT_NOT_FOUND".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("explorer");
+        cmd.arg(&path);
+        cmd.creation_flags(0x08000000);
+        let _ = cmd.spawn();
+    }
+    Ok(())
+}
+
+/// Deletes one screenshot. Taking screenshots is part of playing, so unlike mods this does not need the instance idle.
+#[tauri::command]
+pub fn delete_instance_screenshot(instance_id: String, file_name: String) -> Result<(), String> {
+    let path = screenshot_file(&screenshots_dir(&instance_id)?, &file_name)?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        // Already gone counts as deleted.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("E_FILE_DELETE_FAILED: {}: {}", file_name, e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name from outside must reach the instances folder only through `instance_root`, which validates it.
+    #[test]
+    fn instance_folders_are_only_joined_through_instance_root() {
+        // These files use the whole instances folder (list, create, import, move), never one instance's path.
+        const WHOLE_FOLDER: [&str; 5] = ["instance.rs", "instance_transfer.rs", "launcher_import.rs", "modpack.rs", "settings.rs"];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("commands");
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".rs") {
+                continue;
+            }
+            let src = fs::read_to_string(entry.path()).unwrap();
+            let squeezed: String = src.split_whitespace().collect();
+            assert!(!squeezed.contains(concat!("get_instances_dir", "().join(")), "{name} joins the instances folder by hand");
+            if !WHOLE_FOLDER.contains(&name.as_str()) {
+                assert!(!src.contains("get_instances_dir()"), "{name} must use instance_root");
+            }
+        }
+    }
 
     #[test]
     fn test_validate_safe_id() {
@@ -1587,5 +1747,21 @@ mod tests {
         assert!(copy_dir.join("minecraft").join("mods").join("sample.jar").is_file());
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_file_accepts_only_bare_image_names() {
+        let dir = Path::new("shots");
+        assert_eq!(screenshot_file(dir, "2026-01-01_12.00.00.png").unwrap(), dir.join("2026-01-01_12.00.00.png"));
+        assert!(screenshot_file(dir, "a.JPG").is_ok());
+        assert!(screenshot_file(dir, "../a.png").is_err());
+        assert!(screenshot_file(dir, r"sub\a.png").is_err());
+        assert_eq!(screenshot_file(dir, "notes.txt"), Err("E_SCREENSHOT_NOT_FOUND".to_string()));
+        assert!(screenshot_file(dir, "").is_err());
     }
 }

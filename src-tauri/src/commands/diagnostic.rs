@@ -14,8 +14,7 @@ pub fn diagnose_log_content(log_content: String) -> Result<DiagnosticResult, Str
 #[tauri::command]
 pub fn diagnose_instance_log(instance_id: String) -> Result<DiagnosticResult, String> {
     crate::commands::instance::validate_safe_id(&instance_id)?;
-    let log_file = crate::commands::instance::get_instances_dir()
-        .join(&instance_id)
+    let log_file = crate::commands::instance::instance_root(&instance_id)?
         .join("minecraft")
         .join("logs")
         .join("latest.log");

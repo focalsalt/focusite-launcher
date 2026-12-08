@@ -1,10 +1,9 @@
-import { DURATION } from "@/lib/motion";
+import { DURATION, EASE } from "@/lib/motion";
 import { clearCachedFiles } from "@/lib/instanceFilesCache";
 import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Box,
-  AlertTriangle,
   Play,
   Square,
   Clock,
@@ -13,6 +12,7 @@ import {
   FolderOpen,
   Copy,
   Trash2,
+  Upload,
   ChevronDown,
   Folder,
 } from "lucide-react";
@@ -23,6 +23,9 @@ import { MultiSelect } from "@/components/ui/multi-select";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ContextMenu, type ContextMenuEntry } from "@/components/ui/context-menu";
+import { DuplicateInstanceDialog } from "@/components/instance/DuplicateInstanceDialog";
+import { requestInstanceAction } from "@/lib/instanceActions";
 import { toAssetSrc } from "@/lib/assetUrl";
 import { MinecraftInstance, RunningInstanceInfo } from "@/types/navigation";
 import { instanceService } from "@/services/instanceService";
@@ -107,35 +110,18 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
     }
   };
   const [duplicateTarget, setDuplicateTarget] = useState<MinecraftInstance | null>(null);
-  const [duplicateName, setDuplicateName] = useState<string>("");
-  const [isDuplicating, setIsDuplicating] = useState<boolean>(false);
-  const [duplicateError, setDuplicateError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<MinecraftInstance | null>(null);
   const shownDeleteTarget = useLastValue(deleteTarget);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
-  const handleDuplicate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!duplicateTarget) return;
-    const trimmed = duplicateName.trim();
-    if (!trimmed) {
-      setDuplicateError(t.instances.dupNameEmpty);
-      return;
-    }
-    setIsDuplicating(true);
-    setDuplicateError(null);
-    try {
-      const duplicated = await instanceService.duplicateInstance(duplicateTarget.id, trimmed);
-      onInstanceDuplicated?.(duplicated);
-      setDuplicateTarget(null);
-    } catch (err: any) {
-      setDuplicateError(toUserMessage(err, t.instances.dupFailed));
-    } finally {
-      setIsDuplicating(false);
-    }
-  };
-
+  /** The right-click menu of an instance card: the same actions as its buttons, plus export. */
+  const cardMenu = (inst: MinecraftInstance): ContextMenuEntry[] => [
+    { label: t.contextMenu.openFolder, icon: FolderOpen, onSelect: () => void instanceService.openInstanceDirectory(inst.id, "root") },
+    { label: t.contextMenu.exportInstance, icon: Upload, onSelect: () => requestInstanceAction({ kind: "export", instance: inst }) },
+    { separator: true },
+    { label: t.contextMenu.deleteInstance, icon: Trash2, danger: true, onSelect: () => setDeleteTarget(inst) },
+  ];
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const toggleGroupCollapse = (groupName: string) => {
@@ -155,15 +141,9 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   const groupedInstances = useMemo(() => {
     const groups: Record<string, MinecraftInstance[]> = {};
     for (const inst of filtered) {
-      const g = inst.needsSetup ? t.common.unknown : inst.group?.trim() || t.instances.ungrouped;
+      const g = inst.group?.trim() || t.instances.ungrouped;
       if (!groups[g]) groups[g] = [];
       groups[g].push(inst);
-    }
-    // Instances that still need setup always form the last group.
-    const unknown = groups[t.common.unknown];
-    if (unknown) {
-      delete groups[t.common.unknown];
-      groups[t.common.unknown] = unknown;
     }
     return groups;
   }, [filtered, t]);
@@ -242,14 +222,14 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       initial={{ height: 0, opacity: 0 }}
                       animate={{ height: "auto", opacity: 1 }}
                       exit={{ height: 0, opacity: 0 }}
-                      transition={{ duration: DURATION.slow, ease: "easeInOut" }}
+                      transition={{ duration: DURATION.slow, ease: EASE.inOut }}
                       className="overflow-hidden -mx-1 px-1 -my-1 py-1"
                     >
                     {/* At least 3 per row; wider windows fit more (each card is at least 380px unless that would drop below 3 columns). */}
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(380px,calc((100%-2.5rem)/3)),1fr))] gap-5">
                       {groupItems.map((inst) => (
+            <ContextMenu key={inst.id} items={cardMenu(inst)}>
             <Card
-              key={inst.id}
               className="group relative flex h-full flex-col overflow-hidden border-white/10 bg-white/5 hover:border-brand-light/40 hover:bg-white/[0.07] transition-all cursor-pointer shadow-sm hover:shadow-lg hover:shadow-brand/5"
               onClick={() => onSelectInstance(inst.id)}
             >
@@ -266,8 +246,6 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                           alt={inst.name}
                           className="h-full w-full object-cover"
                         />
-                      ) : inst.needsSetup ? (
-                        <AlertTriangle className="h-6 w-6 text-warning-400" />
                       ) : (
                         <Box className="h-6 w-6" />
                       )}
@@ -286,21 +264,13 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         </button>
                       </CardTitle>
                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        {inst.needsSetup ? (
-                          <Badge variant="outline" className="whitespace-nowrap border-warning-500/40 text-3xs py-0 px-1.5 text-warning-400">
-                            {t.common.unknown}
-                          </Badge>
-                        ) : (
-                          <>
-                            <Badge variant="outline" className="whitespace-nowrap text-3xs py-0 px-1.5">
-                              {inst.loader}
-                              {inst.loaderVersion ? ` ${inst.loaderVersion}` : ""}
-                            </Badge>
-                            <Badge variant="secondary" className="whitespace-nowrap text-3xs py-0 px-1.5">
-                              MC {inst.version}
-                            </Badge>
-                          </>
-                        )}
+                        <Badge variant="outline" className="whitespace-nowrap text-3xs py-0 px-1.5">
+                          {inst.loader}
+                          {inst.loaderVersion ? ` ${inst.loaderVersion}` : ""}
+                        </Badge>
+                        <Badge variant="secondary" className="whitespace-nowrap text-3xs py-0 px-1.5">
+                          MC {inst.version}
+                        </Badge>
                       </div>
                       {inst.description && (
                         <p className="text-2xs text-slate-400 mt-1 line-clamp-1 max-w-xs">
@@ -379,11 +349,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       <TooltipTrigger asChild>
                         <button
                           type="button"
-                          onClick={() => {
-                            setDuplicateTarget(inst);
-                            setDuplicateName(t.inst.copySuffix(inst.name));
-                            setDuplicateError(null);
-                          }}
+                          onClick={() => setDuplicateTarget(inst)}
                           aria-label={t.instances.duplicate}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
                         >
@@ -410,6 +376,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                 </div>
               </CardContent>
             </Card>
+            </ContextMenu>
                       ))}
                     </div>
                     </motion.div>
@@ -468,60 +435,11 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
         </DialogContent>
       </Dialog>
 
-      {/* 複製實例 Dialog */}
-      <Dialog
-        open={!!duplicateTarget}
-        onOpenChange={(open) => !open && setDuplicateTarget(null)}
-      >
-        <DialogContent onClose={() => setDuplicateTarget(null)} className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Copy className="h-4 w-4 text-brand-light" />
-              {t.inst.duplicateTitle}
-            </DialogTitle>
-          </DialogHeader>
-
-          {duplicateError && (
-            <div className="rounded-lg bg-danger-500/10 border border-danger-500/20 px-3 py-2 text-xs text-danger-400">
-              {duplicateError}
-            </div>
-          )}
-
-          <form onSubmit={handleDuplicate} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="duplicate-name" className="text-xs text-slate-300">{t.inst.newInstanceName}</label>
-              <Input id="duplicate-name"
-                value={duplicateName}
-                onChange={(e) => setDuplicateName(e.target.value)}
-                placeholder={t.inst.dupPlaceholder}
-                autoFocus
-              />
-            </div>
-            <p className="text-2xs text-slate-400 leading-relaxed">
-              {t.inst.dupHint}
-            </p>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setDuplicateTarget(null)}
-                className="text-xs"
-              >
-                {t.common.cancel}
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                disabled={isDuplicating}
-                className="bg-brand hover:bg-brand-hover text-on-solid text-xs font-semibold"
-              >
-                {isDuplicating ? t.inst.duplicating : t.inst.confirmDuplicate}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <DuplicateInstanceDialog
+        instance={duplicateTarget}
+        onClose={() => setDuplicateTarget(null)}
+        onDuplicated={(copy) => onInstanceDuplicated?.(copy)}
+      />
 
       {/* 刪除實例確認 Dialog */}
       <Dialog
@@ -539,11 +457,6 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           <p className="text-xs text-slate-300 leading-relaxed">
             {t.instances.deleteNotice(shownDeleteTarget?.name ?? "")}
           </p>
-          {shownDeleteTarget?.needsSetup && (
-            <p className="rounded-lg border border-warning-500/30 bg-warning-500/10 p-2 text-xs leading-relaxed text-warning-300">
-              {t.instances.deleteForeignNotice}
-            </p>
-          )}
 
           <div className="flex justify-end gap-2 pt-3">
             <Button

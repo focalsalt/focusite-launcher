@@ -23,6 +23,8 @@ export interface ModpackImportResult {
   isCompleted: boolean;
   /** What was carried over besides the files, e.g. `jvm`, `memory`, `icon`, `background`. */
   imported: string[];
+  /** Archive entries left out because they would have been written outside the instance. */
+  skippedLinks?: number;
 }
 
 /** What a pack file or instance folder contains, known before the import starts. */
@@ -64,6 +66,8 @@ export interface ExportEntry {
   expandable: boolean;
   sizeBytes: number;
   defaultIncluded: boolean;
+  /** A symlink or junction: never exported. */
+  isLink: boolean;
 }
 
 export const IMPORT_PROGRESS_EVENT = "modpack-import-progress";

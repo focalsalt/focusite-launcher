@@ -17,7 +17,7 @@ use focusite_core::java::{scan_system_javas, JavaInstallation};
 use focusite_core::lease::{Lease, Purpose};
 use focusite_core::manifest::VersionManifest;
 use focusite_core::process::{terminate_process_tree, ProcessLauncher};
-use super::instance::{get_instances_dir, validate_safe_id, InstanceDiskConfig};
+use super::instance::{instance_root, validate_safe_id, InstanceDiskConfig};
 
 /// Active game processes mapped by instance ID -> RunningProcessInfo (PID, account ID, account name).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -446,7 +446,7 @@ async fn start_instance(
     quick_play_target: Option<String>,
 ) -> Result<u32, String> {
     // 2. Read instance configuration
-    let base_dir = get_instances_dir().join(&instance_id);
+    let base_dir = instance_root(&instance_id)?;
     let mut instance_config: InstanceDiskConfig = super::instance::read_instance_config(&base_dir)?;
 
     // A custom loader jar replaces the client jar. Everything else (libraries, assets, Java) comes from

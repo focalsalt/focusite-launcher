@@ -20,7 +20,7 @@ use super::import_support::{
     ensure_free_space, is_retryable, retry_delay, JobSession, CANCELLED_MESSAGE, IMPORT_PROGRESS_EVENT, MAX_RETRIES,
 };
 use super::instance::{
-    get_instances_dir, new_instance_config, unique_folder_name, validate_safe_filename, validate_safe_id,
+    get_instances_dir, instance_root, new_instance_config, unique_folder_name, validate_safe_filename, validate_safe_id,
     write_instance_config, InstanceDiskConfig,
 };
 use super::settings::load_settings_from_disk;
@@ -37,6 +37,9 @@ pub struct ModpackImportResult {
     /// What was carried over besides the files (e.g. `jvm`, `memory`, `icon`, `background`).
     #[serde(default)]
     pub imported: Vec<String>,
+    /// Archive entries left out because their destination lies behind a symlink or junction.
+    #[serde(default)]
+    pub skipped_links: usize,
 }
 
 /// What a pack or instance folder contains, shown before the import starts.
@@ -615,7 +618,7 @@ async fn import_mrpack_internal(
 
     finish_pack_import(&inst_dir, async {
         session.emit("overrides", "", 0, 0);
-        unpack_mrpack_with(archive_bytes, &mc_dir, &mut |done, total| {
+        let (_, _, skipped_links) = unpack_mrpack_with(archive_bytes, &mc_dir, &mut |done, total| {
             session.check().map_err(ModpackError::InvalidArchive)?;
             session.emit("overrides", "", done as u64, total as u64);
             Ok(())
@@ -676,6 +679,7 @@ async fn import_mrpack_internal(
             is_completed: failed.is_empty(),
             missing_mods: failed.into_iter().map(|p| p.item).collect(),
             imported,
+            skipped_links,
         })
     })
     .await
@@ -793,7 +797,7 @@ async fn import_curseforge_internal(
 
     finish_pack_import(&inst_dir, async {
         session.emit("overrides", "", 0, 0);
-        unpack_curseforge_overrides_with(archive_bytes, &manifest, &mc_dir, &mut |done, total| {
+        let (_, skipped_links) = unpack_curseforge_overrides_with(archive_bytes, &manifest, &mc_dir, &mut |done, total| {
             session.check().map_err(ModpackError::InvalidArchive)?;
             session.emit("overrides", "", done as u64, total as u64);
             Ok(())
@@ -865,6 +869,7 @@ async fn import_curseforge_internal(
             is_completed: failed.is_empty(),
             missing_mods: failed.into_iter().map(|p| p.item).collect(),
             imported,
+            skipped_links,
         })
     })
     .await
@@ -879,7 +884,7 @@ pub async fn retry_pack_downloads(
 ) -> Result<Vec<MissingModItem>, String> {
     validate_safe_id(&instance_id)?;
     let session = JobSession::for_app(app, IMPORT_PROGRESS_EVENT, import_id);
-    let inst_dir = get_instances_dir().join(&instance_id);
+    let inst_dir = instance_root(&instance_id)?;
     let pending_path = inst_dir.join(PENDING_FILE);
     let pending: Vec<PendingJob> = std::fs::read(&pending_path)
         .ok()
@@ -914,9 +919,8 @@ pub async fn rescan_instance_missing_mods(
     instance_id: String,
     missing_mods: Vec<MissingModItem>,
 ) -> Result<Vec<MissingModItem>, String> {
-    validate_safe_id(&instance_id)?;
+    let mc_dir = instance_root(&instance_id)?.join("minecraft");
     tokio::task::spawn_blocking(move || {
-        let mc_dir = get_instances_dir().join(&instance_id).join("minecraft");
         let remaining = cf_rescan(&mc_dir, &missing_mods);
 
         // Ingest all present mods into CAS for global deduplication

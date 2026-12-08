@@ -11,12 +11,14 @@ use tauri::AppHandle;
 use zip::write::SimpleFileOptions;
 
 use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
-use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides, open_zip};
+#[cfg(test)]
+use focusite_modpacks::mrpack::extract_overrides;
+use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides_counted, open_zip};
 use focusite_modpacks::ModpackError;
 
 use super::import_support::{ensure_free_space, JobSession, CANCELLED_MESSAGE, EXPORT_PROGRESS_EVENT};
 use super::instance::{
-    convert_disk_config_to_summary, get_instances_dir, new_disk_config, new_instance_config, read_instance_config,
+    convert_disk_config_to_summary, get_instances_dir, instance_root, new_disk_config, new_instance_config, read_instance_config,
     unique_folder_name, update_instance_config, validate_safe_id, write_instance_config, InstanceDiskConfig,
     InstanceSummaryDto, INSTANCE_CONFIG_FILE,
 };
@@ -76,8 +78,7 @@ pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn set_instance_background(instance_id: String, source_path: String) -> Result<InstanceSummaryDto, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         if !inst_dir.is_dir() {
             return Err("E_INSTANCE_NOT_FOUND".into());
         }
@@ -97,8 +98,7 @@ pub async fn set_instance_background(instance_id: String, source_path: String) -
 #[tauri::command]
 pub async fn reset_instance_background(instance_id: String) -> Result<InstanceSummaryDto, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         if !inst_dir.is_dir() {
             return Err("E_INSTANCE_NOT_FOUND".into());
         }
@@ -183,7 +183,7 @@ fn read_zip_config(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Result<
     }
     // These strings later become folder and file names, so an archive from someone else must not smuggle in paths.
     let fields = [Some(cfg.version.as_str()), Some(cfg.loader.as_str()), cfg.loader_version.as_deref()];
-    if fields.into_iter().flatten().any(|v| validate_safe_id(v).is_err()) {
+    if fields.into_iter().flatten().any(|v| focusite_core::instance_path::validate_path_segment(v).is_err()) {
         return Err("E_EXPORT_UNSAFE_FIELD".into());
     }
     Ok(cfg)
@@ -243,7 +243,7 @@ pub async fn import_focusite_zip(
     finish_pack_import(&inst_dir, async {
         session.emit("overrides", "", 0, 0);
         let mut zip = open_zip(bytes).map_err(|e| e.to_string())?;
-        extract_overrides(&mut zip, &["minecraft/"], &mc_dir, &mut |done, total| {
+        let (_, skipped_links) = extract_overrides_counted(&mut zip, &["minecraft/"], &mc_dir, &mut |done, total| {
             session.check().map_err(ModpackError::InvalidArchive)?;
             session.emit("overrides", "", done as u64, total as u64);
             Ok(())
@@ -277,6 +277,7 @@ pub async fn import_focusite_zip(
             missing_mods: Vec::new(),
             is_completed: true,
             imported,
+            skipped_links,
         })
     })
     .await
@@ -302,6 +303,8 @@ pub struct ExportEntry {
     pub size_bytes: u64,
     /// Only meaningful for top-level entries: an empty folder is never selected by default.
     pub default_included: bool,
+    /// A symlink or junction: never exported, shown so its absence is explained.
+    pub is_link: bool,
 }
 
 fn dir_size(path: &Path, files: &mut usize) -> u64 {
@@ -332,7 +335,7 @@ fn resolve_rel(base: &Path, rel: &str) -> Result<PathBuf, String> {
             return Err(format!("E_EXPORT_ITEM_INVALID: {}", rel));
         }
         abs.push(part);
-        if fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
+        if focusite_core::instance_path::is_link(&abs) {
             return Err(format!("E_SYMLINK_UNSUPPORTED: {}", rel));
         }
     }
@@ -344,8 +347,7 @@ fn resolve_rel(base: &Path, rel: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) -> Result<Vec<ExportEntry>, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let mc = get_instances_dir().join(&instance_id).join("minecraft");
+        let mc = instance_root(&instance_id)?.join("minecraft");
         let sub = sub_path.unwrap_or_default();
         let dir = if sub.is_empty() { mc.clone() } else { resolve_rel(&mc, &sub)? };
         let top = sub.is_empty();
@@ -357,10 +359,13 @@ pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) 
             .flatten()
             .filter_map(|e| {
                 let t = e.file_type().ok()?;
-                if t.is_symlink() {
-                    return None;
-                }
                 let name = e.file_name().to_string_lossy().to_string();
+                if t.is_symlink() {
+                    // Listed but never packed: `collect_files` skips links, so say so instead of hiding the folder.
+                    let path = if top { name.clone() } else { format!("{sub}/{name}") };
+                    let is_dir = fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
+                    return Some(ExportEntry { name, path, is_dir, expandable: false, size_bytes: 0, default_included: false, is_link: true });
+                }
                 let (is_dir, size_bytes) = if t.is_dir() {
                     (true, dir_size(&e.path(), &mut 0))
                 } else {
@@ -374,6 +379,7 @@ pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) 
                     path,
                     is_dir,
                     size_bytes,
+                    is_link: false,
                 })
             })
             .collect();
@@ -535,7 +541,7 @@ pub async fn export_instance(
         validate_safe_id(&instance_id)?;
         let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("export"))
             .map_err(|_| "E_EXPORT_WHILE_RUNNING".to_string())?;
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         let cfg = read_instance_config(&inst_dir)?;
         let dest = PathBuf::from(&dest_path);
         if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {

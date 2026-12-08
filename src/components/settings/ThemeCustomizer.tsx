@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from "react";
 import { save as saveFileDialog } from "@tauri-apps/plugin-dialog";
+import { AnimatePresence, motion } from "motion/react";
 import { Download, RotateCcw } from "lucide-react";
+import { fadeProps } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { themeService } from "@/services/themeService";
@@ -55,11 +57,15 @@ export const ThemeCustomizer: React.FC<{ themeId: string; themeName: string }> =
           {t.settings.accentColor}
         </label>
         <ColorPicker id={id} label={t.settings.accentColor} value={swatch} onChange={apply} />
-        {accent && (
-          <Button variant="ghost" size="sm" onClick={() => apply(undefined)} className="h-8 gap-1 text-xs text-slate-400">
-            <RotateCcw className="h-3.5 w-3.5" /> {t.settings.accentReset}
-          </Button>
-        )}
+        <AnimatePresence initial={false}>
+          {accent && (
+            <motion.div key="reset" {...fadeProps}>
+              <Button variant="ghost" size="sm" onClick={() => apply(undefined)} className="h-8 gap-1 text-xs text-slate-400">
+                <RotateCcw className="h-3.5 w-3.5" /> {t.settings.accentReset}
+              </Button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
       <Button variant="outline" size="sm" onClick={exportTheme} className="h-8 gap-1 text-xs">
         <Download className="h-3.5 w-3.5" /> {t.settings.exportTheme}

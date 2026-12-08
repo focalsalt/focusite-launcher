@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { filtersReducer, initialFilters, initialResults, resultsReducer } from "./workshopReducers.ts";
 
-test("categories toggle without mutating the previous set, and reset restores the given version", () => {
+test("categories toggle without mutating the previous set, and reset restores the defaults", () => {
   const on = filtersReducer(initialFilters, { type: "toggleCategory", name: "magic" });
   assert.deepEqual([...on.picked], ["magic"]);
   assert.equal(initialFilters.picked.size, 0);
   assert.equal(filtersReducer(on, { type: "toggleCategory", name: "magic" }).picked.size, 0);
 
-  const reset = filtersReducer({ ...on, sort: "downloads", env: "client" }, { type: "reset", gameVersion: "1.20.1" });
-  assert.deepEqual(reset, { sort: "relevance", env: null, gameVersion: "1.20.1", picked: new Set() });
+  const reset = filtersReducer({ ...on, sort: "downloads", env: "client" }, { type: "reset" });
+  assert.deepEqual(reset, { sort: "relevance", env: null, picked: new Set() });
   assert.notEqual(reset.picked, initialFilters.picked);
 });
 

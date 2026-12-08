@@ -357,6 +357,7 @@ fn update_settings_blocking(
         if let Ok(mut guard) = instances_dir_cell().write() {
             *guard = new_dir;
         }
+        crate::fs_watch::rewatch_instances_dir();
         return Ok(current);
     }
     save_settings_to_disk(&current)?;

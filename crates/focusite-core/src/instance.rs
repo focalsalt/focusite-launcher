@@ -4,30 +4,34 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Sanitizes a user-provided instance name for use as a valid filesystem directory name.
-/// Filters Windows forbidden characters (< > : " / \ | ? *) and reserved names.
+/// The result always passes `instance_path::validate_instance_id`, so it is a valid folder on every platform.
 pub fn sanitize_folder_name(name: &str) -> String {
-    let forbidden_chars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+    use crate::instance_path::{is_reserved_name, FORBIDDEN_CHARS};
+    // Leaves room for the " (2)" suffix a duplicate name gets.
+    const MAX_BYTES: usize = 200;
+
     let mut cleaned: String = name
         .chars()
-        .map(|c| if forbidden_chars.contains(&c) || c.is_control() { '_' } else { c })
+        .map(|c| if FORBIDDEN_CHARS.contains(&c) || c.is_control() { '_' } else { c })
         .collect();
-
-    // Trim whitespace and periods from ends
+    // Trim whitespace and periods from ends, then remove what is left of a traversal sequence inside.
+    cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "_");
+    }
+    while cleaned.len() > MAX_BYTES {
+        cleaned.pop();
+    }
     cleaned = cleaned.trim().trim_matches('.').trim().to_string();
 
     if cleaned.is_empty() {
         cleaned = "New Instance".to_string();
     }
 
-    // Check Windows reserved device names
-    let upper = cleaned.to_uppercase();
-    let reserved = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
-        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-
-    if reserved.contains(&upper.as_str()) {
-        cleaned.push('_');
+    // A device name stays reserved with an extension, so the underscore goes before it.
+    if is_reserved_name(&cleaned) {
+        let at = cleaned.find('.').unwrap_or(cleaned.len());
+        cleaned.insert(at, '_');
     }
 
     cleaned
