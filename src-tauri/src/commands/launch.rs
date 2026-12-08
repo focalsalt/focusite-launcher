@@ -8,15 +8,16 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use focusite_core::args::{
+use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args, 
     build_classpath, build_launch_arguments, build_legacy_pre16_forge_arguments, LaunchContext,
     QuickPlayTarget,
 };
 use focusite_core::instance::{ModsTabMode, VersionCapabilities};
 use focusite_core::java::{scan_system_javas, JavaInstallation};
+use focusite_core::lease::{Lease, Purpose};
 use focusite_core::manifest::VersionManifest;
 use focusite_core::process::{terminate_process_tree, ProcessLauncher};
-use super::instance::{get_instances_dir, validate_safe_id, InstanceDiskConfig};
+use super::instance::{instance_root, validate_safe_id, InstanceDiskConfig};
 
 /// Active game processes mapped by instance ID -> RunningProcessInfo (PID, account ID, account name).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,24 +35,6 @@ type InstanceLogBufferMap = Arc<Mutex<HashMap<String, VecDeque<InstanceLogPayloa
 
 static RUNNING_PROCESSES: LazyLock<RunningProcessMap> =
     LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
-
-/// Instances between "Play was pressed" and "process registered", so a second press is refused.
-static LAUNCHING: LazyLock<Mutex<std::collections::HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
-
-struct LaunchGuard(String);
-
-impl Drop for LaunchGuard {
-    fn drop(&mut self) {
-        if let Ok(mut s) = LAUNCHING.lock() {
-            s.remove(&self.0);
-        }
-    }
-}
-
-pub fn is_instance_launching(instance_id: &str) -> bool {
-    LAUNCHING.lock().map(|s| s.contains(instance_id)).unwrap_or(false)
-}
 
 /// Ring buffer storing up to 10,000 log events per instance.
 static LOG_BUFFERS: LazyLock<InstanceLogBufferMap> =
@@ -74,14 +57,6 @@ pub fn clear_instance_log(instance_id: &str) {
     if let Ok(mut buffers) = LOG_BUFFERS.lock() {
         buffers.remove(instance_id);
     }
-}
-
-/// Checks if a specific instance is currently running.
-pub fn is_instance_running(instance_id: &str) -> bool {
-    RUNNING_PROCESSES
-        .lock()
-        .map(|m| m.contains_key(instance_id))
-        .unwrap_or(false)
 }
 
 /// Checks if any game instance is currently running in the background.
@@ -257,25 +232,14 @@ pub async fn launch_instance(
 ) -> Result<u32, String> {
     validate_safe_id(&instance_id)?;
 
-    // 1. Single instance mutex check:同一實例不可重複啟動
-    {
-        let map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        if map.contains_key(&instance_id) {
-            return Err("E_ALREADY_RUNNING".into());
-        }
-    }
-    let _launch_guard = {
-        let mut s = LAUNCHING.lock().map_err(|e| e.to_string())?;
-        if !s.insert(instance_id.clone()) {
-            return Err("E_ALREADY_LAUNCHING".into());
-        }
-        LaunchGuard(instance_id.clone())
-    };
+    // One lease per instance, held until the game exits: a second Play, or an edit meanwhile, is refused.
+    let lease = super::instance::acquire_lease(&instance_id, Purpose::Launching)?;
 
-    // The refusals above leave the other launch untouched; every failure from here on ends this one.
+    // The refusal above leaves the other holder untouched; every failure from here on ends this launch.
     let result = start_instance(
         app_handle.clone(),
         instance_id.clone(),
+        lease,
         account_id,
         account_name,
         quick_play_type,
@@ -338,11 +302,12 @@ fn find_jars(dir: &Path, needle: &str) -> Vec<PathBuf> {
 }
 
 fn jvm_args(config: &InstanceDiskConfig) -> Vec<String> {
-    if config.jvm_args.is_empty() {
+    // The instance's memory setting decides the heap, whatever the arguments say.
+    strip_memory_jvm_args(&if config.jvm_args.is_empty() {
         super::instance::default_jvm_args()
     } else {
         config.jvm_args.clone()
-    }
+    })
 }
 
 /// Forge older than 1.6 starts through its own jar and the LWJGL jars in `bin`.
@@ -470,17 +435,18 @@ fn manifest_arguments(
     ))
 }
 
-/// Provisions, spawns and watches the game for an instance that holds the launch guard.
+/// Provisions, spawns and watches the game for an instance; the lease is kept until the game exits.
 async fn start_instance(
     app_handle: AppHandle,
     instance_id: String,
+    lease: Lease,
     account_id: Option<String>,
     account_name: Option<String>,
     quick_play_type: Option<String>,
     quick_play_target: Option<String>,
 ) -> Result<u32, String> {
     // 2. Read instance configuration
-    let base_dir = get_instances_dir().join(&instance_id);
+    let base_dir = instance_root(&instance_id)?;
     let mut instance_config: InstanceDiskConfig = super::instance::read_instance_config(&base_dir)?;
 
     // A custom loader jar replaces the client jar. Everything else (libraries, assets, Java) comes from
@@ -510,14 +476,19 @@ async fn start_instance(
     clear_instance_log(&instance_id);
 
     // 3. Ensure all instance assets, libraries, client core, and Java runtime are provisioned
+    lease.set_purpose(Purpose::Provisioning);
     let java_path = match super::provisioning::ensure_instance_provisioned(
         &app_handle,
         &instance_id,
         &instance_config,
+        &lease,
     )
     .await
     {
-        Ok(p) => p,
+        Ok(p) => {
+            lease.set_purpose(Purpose::Launching);
+            p
+        }
         Err(e) => {
             // Terminal event so the install modal can close.
             let _ = app_handle.emit(
@@ -635,7 +606,7 @@ async fn start_instance(
         launcher_version: env!("CARGO_PKG_VERSION").into(),
         tweak_class: None,
         quick_play,
-        custom_jvm_args: instance_config.custom_jvm_args.clone().unwrap_or_default(),
+        custom_jvm_args: strip_memory_jvm_args(&instance_config.custom_jvm_args.clone().unwrap_or_default()),
         library_directory: libraries_dir.to_string_lossy().to_string(),
         window_size: match (instance_config.window_width, instance_config.window_height) {
             (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
@@ -649,7 +620,7 @@ async fn start_instance(
         manifest_arguments(&instance_config, &context, &client_jar, &app_data, &libraries_dir, &versions_dir)?
     };
 
-    args.extend(instance_config.custom_game_args.iter().flatten().cloned());
+    args.extend(strip_window_game_args(instance_config.custom_game_args.as_deref().unwrap_or_default()));
 
     // 6. Spawn child process
     let mut child = ProcessLauncher::spawn_direct_with_env(
@@ -679,6 +650,7 @@ async fn start_instance(
             },
         );
     }
+    lease.set_purpose(Purpose::Running);
 
     emit_status(&app_handle, &instance_id, "running", None, Some(pid));
 
@@ -710,6 +682,8 @@ async fn start_instance(
     let started_at = std::time::Instant::now();
 
     tokio::spawn(async move {
+        // Released only after the exit is fully handled, so nothing edits the instance mid-cleanup.
+        let _lease = lease;
         let status = child.wait().await;
 
         // Accumulate the session length into the instance's total play time.

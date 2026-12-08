@@ -1,6 +1,6 @@
 //! Real instance service communicating with Tauri backend or local filesystem storage.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { LoaderType, MinecraftInstance, PackFileInfo } from "@/types/navigation";
 import { isTauri } from "@/lib/tauri";
 
@@ -22,10 +22,13 @@ export interface ModSideInfo {
   side: ModSide;
   /** Null when the side is unknown. */
   source: "jar" | "modrinth" | null;
+  /** `data:` URI or image URL; null when the mod has none. */
+  icon: string | null;
+  /** The side may still change once Modrinth has answered. */
+  pending: boolean;
 }
 
 export interface ModSides {
-  mods: ModSideInfo[];
   modrinthFailed: boolean;
 }
 
@@ -73,7 +76,8 @@ export interface InstanceStatusEvent {
 export interface WorldSummary {
   folder_name: string;
   name: string;
-  seed: string;
+  /** Null when the world files hold none. */
+  seed: string | null;
   game_mode: number;
   is_hardcore: boolean;
   last_played: number;
@@ -93,12 +97,15 @@ export interface DatapackEntry {
   file_name: string;
   is_dir: boolean;
   size_bytes: number;
+  icon?: string | null;
 }
 
 export interface ServerEntry {
   name: string;
   ip: string;
   icon_base64?: string;
+  /** Server resource pack: 1 accept, 0 refuse, null or missing ask on join. */
+  accept_textures?: number | null;
 }
 
 export interface ServerPingResult {
@@ -109,6 +116,12 @@ export interface ServerPingResult {
   protocol_version: number;
   latency_ms: number;
   favicon_base64?: string;
+}
+
+/** A folder of the instances directory that has no config of ours. */
+export interface UnconfiguredFolder {
+  id: string;
+  ignored: boolean;
 }
 
 const LOCAL_STORAGE_KEY = "focusite_instances_v26";
@@ -272,6 +285,25 @@ export const instanceService = {
     }
   },
 
+  /** Switches a `.zip` resource pack or shader pack on or off. */
+  async togglePackState(instanceId: string, kind: "resourcepacks" | "shaderpacks", filename: string, enabled: boolean): Promise<void> {
+    if (isTauri()) await invoke("toggle_pack_state", { instanceId, kind, filename, enabled });
+  },
+
+  /** Permanently deletes files of one folder; refused while the game runs. */
+  async deleteInstanceFiles(
+    instanceId: string,
+    kind: "mods" | "coremods" | "resourcepacks" | "shaderpacks",
+    filenames: string[],
+  ): Promise<void> {
+    if (isTauri()) await invoke("delete_instance_files", { instanceId, kind, filenames });
+  },
+
+  /** Whether the instance folder is a link to data kept elsewhere (deleting then only removes the link). */
+  async isInstanceFolderLink(id: string): Promise<boolean> {
+    return isTauri() ? await invoke<boolean>("instance_folder_is_link", { id }) : false;
+  },
+
   /**
    * Removes an instance from disk.
    */
@@ -286,12 +318,17 @@ export const instanceService = {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updated));
   },
 
-  /** Which side each jar in the mods folder belongs to; may ask Modrinth, so it is slower than listing. */
-  async getModSides(instanceId: string): Promise<ModSides> {
+  /**
+   * Details of each jar in the mods folder, handed to `onBatch` as they are read; may ask Modrinth,
+   * so the returned promise settles later than the first batches.
+   */
+  async getModSides(instanceId: string, onBatch: (mods: ModSideInfo[]) => void): Promise<ModSides> {
     if (isTauri()) {
-      return await invoke<ModSides>("get_mod_sides", { instanceId });
+      const channel = new Channel<ModSideInfo[]>();
+      channel.onmessage = onBatch;
+      return await invoke<ModSides>("get_mod_sides", { instanceId, onBatch: channel });
     }
-    return { mods: [], modrinthFailed: false };
+    return { modrinthFailed: false };
   },
 
   /**
@@ -306,6 +343,42 @@ export const instanceService = {
     return [];
   },
 
+
+  /** Opens one screenshot (a bare file name from the screenshots folder) in the default image viewer. */
+  async openInstanceScreenshot(instanceId: string, fileName: string): Promise<void> {
+    if (isTauri()) await invoke("open_instance_screenshot", { instanceId, fileName });
+  },
+
+  async deleteInstanceScreenshot(instanceId: string, fileName: string): Promise<void> {
+    if (isTauri()) await invoke("delete_instance_screenshot", { instanceId, fileName });
+  },
+
+  /**
+   * Starts reporting changes in the instance's folders (the `instance-files-changed` event), replacing the watch of
+   * the previous instance. False when nothing could be watched; the lists still refresh on focus.
+   */
+  async watchInstanceFiles(instanceId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    try {
+      return await invoke<boolean>("watch_instance_files", { instanceId });
+    } catch (err) {
+      console.error("Failed to watch instance files:", err);
+      return false;
+    }
+  },
+
+  async unwatchInstanceFiles(): Promise<void> {
+    if (isTauri()) await invoke("unwatch_instance_files").catch(() => {});
+  },
+
+  /** Folders of the instances directory that have no config of ours, with whether the user ignored them. */
+  async listUnconfiguredFolders(): Promise<UnconfiguredFolder[]> {
+    return isTauri() ? await invoke("list_unconfigured_folders") : [];
+  },
+
+  async setUnconfiguredFolderIgnored(name: string, ignored: boolean): Promise<void> {
+    if (isTauri()) await invoke("set_unconfigured_folder_ignored", { name, ignored });
+  },
 
   /**
    * Scans and returns screenshots in the instance's screenshots directory.

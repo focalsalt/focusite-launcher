@@ -39,6 +39,10 @@ export interface PackFileInfo {
   filename: string;
   sizeBytes: number;
   isDirectory: boolean;
+  /** False for a `.zip` renamed to `.zip.disabled`; absent where packs cannot be switched. */
+  enabled?: boolean;
+  /** `data:` URI of the pack's `pack.png`. */
+  icon?: string | null;
   size?: number;
   path?: string;
   modified?: number;
@@ -60,8 +64,6 @@ export interface MinecraftInstance {
   /** Absolute path of the instance's own background image. */
   backgroundPath?: string;
   modCount: number;
-  /** The folder has no config of ours yet; the user must pick version and loader first. */
-  needsSetup?: boolean;
   /** Unix epoch milliseconds of the last launch. */
   lastPlayedAt?: number;
   /** Accumulated game process run time in milliseconds. */

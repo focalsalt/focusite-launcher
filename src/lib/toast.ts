@@ -1,4 +1,4 @@
-export type ToastKind = "success" | "error" | "info";
+export type ToastKind = "success" | "error" | "warning" | "info";
 
 export interface ToastItem {
   id: number;
@@ -24,7 +24,7 @@ export function toast(message: string, kind: ToastKind = "info", durationMs?: nu
   const id = nextId++;
   items = [...items, { id, kind, message }].slice(-4);
   emit();
-  const ttl = durationMs ?? (kind === "error" ? 15000 : 3000);
+  const ttl = durationMs ?? (kind === "error" ? 15000 : kind === "warning" ? 8000 : 3000);
   setTimeout(() => dismissToast(id), ttl);
 }
 

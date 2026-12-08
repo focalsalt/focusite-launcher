@@ -1,6 +1,7 @@
-import React, { useCallback, useRef, useState } from "react";
-import { motion } from "motion/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { FolderOpen, Package, ShoppingBag } from "lucide-react";
+import { SelectButton, SelectionBar, useFileSelection } from "./SelectionBar";
 import { Button } from "@/components/ui/button";
 import { instanceService } from "@/services/instanceService";
 import { workshopService } from "@/services/workshopService";
@@ -19,13 +20,27 @@ interface ModsTabProps {
   coremods: ModFileInfo[];
   toggleMod: (filename: string, enabled: boolean) => void | Promise<void>;
   toggleCoremod: (filename: string, enabled: boolean) => void | Promise<void>;
+  onBulkToggle: (kind: "mods" | "coremods", filenames: string[], enabled: boolean) => void | Promise<void>;
+  onBulkDelete: (kind: "mods" | "coremods", filenames: string[]) => Promise<void>;
   tabDirection: number;
   ref?: React.Ref<HTMLDivElement>;
 }
 
-export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods, toggleMod, toggleCoremod, tabDirection, ref }: ModsTabProps) => {
+export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods, toggleMod, toggleCoremod, onBulkToggle, onBulkDelete, tabDirection, ref }: ModsTabProps) => {
   const { t } = useI18n();
   const [legacyModTab, setLegacyModTab] = useState<"mods" | "coremods">("mods");
+  const sel = useFileSelection();
+  const kind = legacyModTab;
+  const shown = kind === "coremods" ? coremods : mods;
+  // Ticks belong to one list: leaving it drops them.
+  useEffect(() => sel.stop(), [legacyModTab, sel.stop]);
+  const selectButton = (
+    <SelectButton selecting={sel.selecting} hasItems={shown.length > 0} onStart={sel.start} onStop={sel.stop} />
+  );
+  const act = async (run: (names: string[]) => void | Promise<void>) => {
+    await run([...sel.selected]);
+    sel.stop();
+  };
   const pill = useSlidingIndicator(legacyModTab);
   const sides = useModSides(instance.id, mods);
   // Always mounted, so screen readers hear the status change inside it.
@@ -95,7 +110,8 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         </button>
                       </div>
 
-                      <div>
+                      <div className="flex items-center gap-2">
+                        {selectButton}
                         {legacyModTab === "mods" ? (
                           <Button
                             variant="outline"
@@ -134,7 +150,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                           description={t.mods.emptyDesc}
                         />
                       ) : (
-                        <div className="space-y-1.5">
+                        <AnimatePresence initial={false}>
                           {mods.map((mod) => (
                             <ModItem
                               key={mod.filename}
@@ -142,9 +158,14 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                               enabled={mod.enabled}
                               onToggle={onToggleMod}
                               info={sides.get(mod.filename)}
+                              loading={sides.isChecking}
+                              showIcon
+                              selectMode={sel.selecting}
+                              selected={sel.selected.has(mod.filename)}
+                              onSelect={sel.toggle}
                             />
                           ))}
-                        </div>
+                        </AnimatePresence>
                       )
                     ) : coremods.length === 0 ? (
                       <FramelessEmptyState
@@ -153,16 +174,19 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyCoreDesc}
                       />
                     ) : (
-                      <div className="space-y-1.5">
+                      <AnimatePresence initial={false}>
                         {coremods.map((mod) => (
                           <ModItem
                             key={mod.filename}
                             name={mod.filename}
                             enabled={mod.enabled}
                             onToggle={onToggleCoremod}
+                            selectMode={sel.selecting}
+                            selected={sel.selected.has(mod.filename)}
+                            onSelect={sel.toggle}
                           />
                         ))}
-                      </div>
+                      </AnimatePresence>
                     )}
                   </>
                 ) : (
@@ -175,6 +199,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
+                        {selectButton}
                         <Button
                           size="sm"
                           onClick={() => workshopService.openWorkshopWindow(instance.id, "mod")}
@@ -204,7 +229,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyDesc2}
                       />
                     ) : (
-                      <div className="space-y-1.5">
+                      <AnimatePresence initial={false}>
                         {mods.map((mod) => (
                           <ModItem
                             key={mod.filename}
@@ -212,12 +237,27 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             enabled={mod.enabled}
                             onToggle={onToggleMod}
                             info={sides.get(mod.filename)}
+                            loading={sides.isChecking}
+                            showIcon
+                            selectMode={sel.selecting}
+                            selected={sel.selected.has(mod.filename)}
+                            onSelect={sel.toggle}
                           />
                         ))}
-                      </div>
+                      </AnimatePresence>
                     )}
                   </>
                 )}
+                <SelectionBar
+                    open={sel.selecting}
+                    count={sel.selected.size}
+                    total={shown.length}
+                    onSelectAll={(all) => sel.setAll(all ? shown.map((m) => m.filename) : [])}
+                    onCancel={sel.stop}
+                    onEnable={() => void act((names) => onBulkToggle(kind, names, true))}
+                    onDisable={() => void act((names) => onBulkToggle(kind, names, false))}
+                    onDelete={() => act((names) => onBulkDelete(kind, names))}
+                />
               </motion.div>
   );
 };

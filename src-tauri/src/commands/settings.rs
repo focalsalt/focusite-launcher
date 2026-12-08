@@ -15,8 +15,6 @@ pub struct InstanceDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_memory_mb: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub java_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_jvm_args: Option<Vec<String>>,
 }
 
@@ -25,7 +23,6 @@ impl InstanceDefaults {
     fn normalized(mut self) -> Self {
         self.min_memory_mb = self.min_memory_mb.filter(|m| *m > 0).map(|m| m.clamp(256, 1_048_576));
         self.max_memory_mb = self.max_memory_mb.filter(|m| *m > 0).map(|m| m.clamp(512, 1_048_576));
-        self.java_path = self.java_path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
         self.custom_jvm_args = self.custom_jvm_args.filter(|a| !a.is_empty());
         self
     }
@@ -39,11 +36,9 @@ impl InstanceDefaults {
         }
         // Java refuses to start when the initial heap exceeds the maximum.
         config.min_memory_mb = config.min_memory_mb.min(config.max_memory_mb);
-        if self.java_path.is_some() {
-            config.java_path = self.java_path.clone();
-        }
-        if self.custom_jvm_args.is_some() {
-            config.custom_jvm_args = self.custom_jvm_args.clone();
+        // Java is never preset: each instance picks it (or lets the launcher choose).
+        if let Some(args) = &self.custom_jvm_args {
+            config.custom_jvm_args = Some(focusite_core::args::strip_memory_jvm_args(args));
         }
     }
 }
@@ -362,6 +357,7 @@ fn update_settings_blocking(
         if let Ok(mut guard) = instances_dir_cell().write() {
             *guard = new_dir;
         }
+        crate::fs_watch::rewatch_instances_dir();
         return Ok(current);
     }
     save_settings_to_disk(&current)?;
@@ -411,10 +407,13 @@ fn move_instances(old: &std::path::Path, new: &std::path::Path) -> Result<(), St
         .map_err(super::ctx("E_INSTANCE_FOLDER_UNREADABLE"))?
         .flatten()
         .collect();
+    // Held until every move is done, so no instance starts or changes while its folder is on the way.
+    let mut _leases = Vec::with_capacity(entries.len());
     for entry in &entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        if super::instance::is_instance_busy(&name) {
-            return Err(format!("E_MOVE_INSTANCE_BUSY: {name}"));
+        match super::instance::acquire_lease(&name, focusite_core::lease::Purpose::Other("move")) {
+            Ok(lease) => _leases.push(lease),
+            Err(_) => return Err(format!("E_MOVE_INSTANCE_BUSY: {name}")),
         }
         if new.join(&name).exists() {
             return Err(format!("E_MOVE_NAME_TAKEN: {name}"));
@@ -550,11 +549,10 @@ mod defaults_tests {
         let defaults = InstanceDefaults {
             min_memory_mb: Some(8192),
             max_memory_mb: Some(2048),
-            java_path: Some("  ".into()),
             custom_jvm_args: Some(Vec::new()),
         }
         .normalized();
-        assert_eq!((&defaults.java_path, &defaults.custom_jvm_args), (&None, &None));
+        assert_eq!(&defaults.custom_jvm_args, &None);
         defaults.apply_to(&mut config);
         assert_eq!((config.min_memory_mb, config.max_memory_mb), (2048, 2048));
     }

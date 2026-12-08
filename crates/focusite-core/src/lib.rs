@@ -3,7 +3,9 @@
 pub mod args;
 pub mod instance;
 pub mod installer;
+pub mod instance_path;
 pub mod java;
+pub mod lease;
 pub mod manifest;
 pub mod mod_side;
 pub mod process;

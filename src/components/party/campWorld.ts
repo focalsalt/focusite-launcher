@@ -64,6 +64,7 @@ import { B, SANDY, TERRACOTTAS, Voxels, type TerrainOptions, type VoxelData } fr
 import type { TerrainRequest } from "./campTerrain.worker";
 import { chunkRows, placeSlab, type Slab, type TerrainRegion } from "./campMask";
 import type { WorldgenRequest } from "./campWorldgen.worker";
+import { devSite } from "./campDev";
 import { pickCampSite } from "./campSites";
 import { biomesFor, CAMP_BIOMES, CARPETS, FLOWERS, isSnowy, TALL_PLANTS, type CampBiome, type CampBiomeId } from "./campBiomes";
 import { campCategory, isFireflySeason } from "./campSeason";
@@ -536,7 +537,7 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number], on
   );
   const today = campDate();
   const climate = readCampClimate();
-  const site = pickCampSite(biomesFor(campCategory(today, climate)));
+  const site = devSite() ?? pickCampSite(biomesFor(campCategory(today, climate)));
   const biome: CampBiome = CAMP_BIOMES[site.biome];
   const foliage = biome.foliage ?? BIRCH_FOLIAGE;
   // The trees' and flowers' textures, by block name.

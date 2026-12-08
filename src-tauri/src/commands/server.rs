@@ -5,11 +5,11 @@ use std::time::Duration;
 use tauri::command;
 use focusite_core::server::{read_servers_dat, write_servers_dat, ServerEntry};
 use focusite_core::slp::{ping_minecraft_server, ServerPingResult};
-use super::instance::{get_instances_dir, validate_safe_id};
+use super::instance::{instance_root, validate_safe_id};
 
 fn resolve_servers_dat_path(instance_id: &str) -> Result<PathBuf, String> {
     validate_safe_id(instance_id)?;
-    let instance_dir = get_instances_dir().join(instance_id);
+    let instance_dir = instance_root(instance_id)?;
     let p1 = instance_dir.join("minecraft").join("servers.dat");
     if p1.parent().map(|p| p.is_dir()).unwrap_or(false) {
         return Ok(p1);
@@ -29,9 +29,7 @@ pub fn save_instance_servers_cmd(
     servers: Vec<ServerEntry>,
 ) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
-    if super::instance::is_instance_busy(&instance_id) {
-        return Err("E_INSTANCE_BUSY".into());
-    }
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("servers"))?;
     let path = resolve_servers_dat_path(&instance_id)?;
     write_servers_dat(&path, &servers).map_err(super::ctx("E_SERVERS_SAVE_FAILED"))
 }

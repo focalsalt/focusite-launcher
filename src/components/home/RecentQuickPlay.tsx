@@ -55,11 +55,25 @@ export const RecentQuickPlay: React.FC<RecentQuickPlayProps> = ({ instances, ref
   const [worlds, setWorlds] = useState<Item[]>([]);
   const [servers, setServers] = useState<Item[]>([]);
 
-  const idsKey = instances.filter((i) => !i.needsSetup).map((i) => i.id).join(",");
+  const idsKey = instances.map((i) => i.id).join(",");
+
+  // Worlds and servers change on disk outside the launcher too: read them again when the window regains focus.
+  // Every read parses all worlds, so focus changes closer than 2 seconds are ignored.
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < 2000) return;
+      last = Date.now();
+      setFocusTick((n) => n + 1);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
 
   useEffect(() => {
     let alive = true;
-    const usable = instances.filter((i) => !i.needsSetup);
+    const usable = instances;
 
     Promise.all(
       usable.map(async (inst) => {
@@ -99,7 +113,7 @@ export const RecentQuickPlay: React.FC<RecentQuickPlayProps> = ({ instances, ref
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, refreshKey]);
+  }, [idsKey, refreshKey, focusTick]);
 
   const rows = (title: string, icon: React.ReactNode, fallbackIcon: React.ReactNode, empty: string, items: Item[], type: PlayType) => (
     <div className="flex min-h-0 min-w-0 flex-col rounded-2xl border border-white/10 bg-white/5 p-4">

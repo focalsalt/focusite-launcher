@@ -11,6 +11,8 @@ interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   preventBackdropClose?: boolean;
+  /** Whether Escape closes it. Follows `preventBackdropClose` unless set, so a dialog can block only the backdrop. */
+  closeOnEscape?: boolean;
   children: React.ReactNode;
 }
 
@@ -21,11 +23,12 @@ export const Dialog: React.FC<DialogProps> = ({
   open,
   onOpenChange,
   preventBackdropClose = false,
+  closeOnEscape = !preventBackdropClose,
   children,
 }) => {
   const ref = React.useRef<HTMLDivElement>(null);
   const titleId = React.useId();
-  useFocusTrap(ref, open, preventBackdropClose ? undefined : () => onOpenChange(false));
+  useFocusTrap(ref, open, closeOnEscape ? () => onOpenChange(false) : undefined);
 
   // Portal to <body> so an ancestor transform (page transitions) or scroll container can't
   // become the containing block of the `fixed` overlay.

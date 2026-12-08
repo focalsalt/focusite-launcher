@@ -1,15 +1,22 @@
 import { useEffect, useState } from "react";
 import { instanceService } from "@/services/instanceService";
+import { listenSafe } from "@/lib/listenSafe";
 import { MinecraftInstance } from "@/types/navigation";
+import type { UnconfiguredFolder } from "@/services/instanceService";
 
 /** Instances on disk and the selected one, kept in sync on window focus and by a 3s poll. */
 export function useInstances() {
   const [instances, setInstances] = useState<MinecraftInstance[]>([]);
+  const [unconfiguredFolders, setUnconfiguredFolders] = useState<UnconfiguredFolder[]>([]);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>("");
 
   const refreshInstances = async () => {
     try {
-      const list = await instanceService.listInstances();
+      const [list, folders] = await Promise.all([
+        instanceService.listInstances(),
+        instanceService.listUnconfiguredFolders(),
+      ]);
+      setUnconfiguredFolders((prev) => (JSON.stringify(prev) === JSON.stringify(folders) ? prev : folders));
       // Keep the previous array when the poll found nothing new, so the whole tree does not re-render.
       setInstances((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list));
       setSelectedInstanceId((currentId) => {
@@ -33,9 +40,12 @@ export function useInstances() {
     const interval = setInterval(() => {
       if (document.hasFocus()) refreshInstances();
     }, 3000);
+    // The backend reports changes in the instances folder at once; the poll above is the fallback.
+    const unlisten = listenSafe("instances-changed", handleFocus);
     return () => {
       window.removeEventListener("focus", handleFocus);
       clearInterval(interval);
+      unlisten();
     };
   }, []);
 
@@ -44,6 +54,7 @@ export function useInstances() {
 
   return {
     instances,
+    unconfiguredFolders,
     setInstances,
     selectedInstanceId,
     setSelectedInstanceId,

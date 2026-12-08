@@ -31,8 +31,12 @@ export const LaunchOptionsSections: React.FC<LaunchOptionsSectionsProps> = ({ in
 
   const save = async (settings: Parameters<typeof instanceService.updateInstanceSettings>[1]) => {
     try {
-      onInstanceUpdated?.(await instanceService.updateInstanceSettings(instance.id, settings));
-      toast(t.instSettings.jvmUpdated, "success");
+      const updated = await instanceService.updateInstanceSettings(instance.id, settings);
+      onInstanceUpdated?.(updated);
+      const sent = settings.customGameArgs?.length ?? 0;
+      const kept = updated.customGameArgs?.length ?? 0;
+      if (settings.customGameArgs) setGameArgs((updated.customGameArgs ?? []).join(" "));
+      toast(sent > kept ? t.instSettings.argsIgnored(sent - kept) : t.instSettings.jvmUpdated, "success");
     } catch (err) {
       toast(toUserMessage(err), "error");
     }

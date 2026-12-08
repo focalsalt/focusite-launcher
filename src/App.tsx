@@ -1,6 +1,8 @@
-import { sortForSidebar } from "@/lib/instanceOrder";
 import { scaleVariants, slideVariants } from "@/lib/motion";
 import { useExitMount } from "@/lib/useExitMount";
+import { Copy, FolderOpen, Play, Trash2, Upload } from "lucide-react";
+import type { ContextMenuEntry } from "@/components/ui/context-menu";
+import { requestInstanceAction, useInstanceAction } from "@/lib/instanceActions";
 import { useState, useEffect, lazy, Suspense } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { WindowBar } from "@/components/layout/WindowBar";
@@ -44,6 +46,7 @@ const SettingsView = lazy(() => import("@/views/SettingsView").then((m) => ({ de
 const SkinManagerView = lazy(() => import("@/views/SkinManagerView").then((m) => ({ default: m.SkinManagerView })));
 const LogWindow = lazy(() => import("@/views/LogWindow").then((m) => ({ default: m.LogWindow })));
 const WorkshopWindow = lazy(() => import("@/views/WorkshopWindow").then((m) => ({ default: m.WorkshopWindow })));
+const InstanceActionHost = lazy(() => import("@/components/instance/InstanceActionHost").then((m) => ({ default: m.InstanceActionHost })));
 const CreateInstanceDialog = lazy(() => import("@/components/instance/CreateInstanceDialog").then((m) => ({ default: m.CreateInstanceDialog })));
 const ImportModpackDialog = lazy(() => import("@/components/instance/ImportModpackDialog").then((m) => ({ default: m.ImportModpackDialog })));
 const MicrosoftLoginModal = lazy(() => import("@/components/auth/MicrosoftLoginModal").then((m) => ({ default: m.MicrosoftLoginModal })));
@@ -76,6 +79,7 @@ function MainApp() {
   const { currentView, viewDirection, setViewDirection, showView, navigate, news, home, settings } = useNavigation();
   const {
     instances,
+    unconfiguredFolders,
     setInstances,
     selectedInstanceId,
     setSelectedInstanceId,
@@ -117,9 +121,7 @@ function MainApp() {
   const createMounted = useExitMount(isCreateInstanceOpen);
   const importMounted = useExitMount(isImportModpackOpen);
 
-  // QuickPlay never targets an instance that still needs setup.
-  const homeInstance =
-    (activeInstance && !activeInstance.needsSetup ? activeInstance : instances.find((i) => !i.needsSetup)) || null;
+  const homeInstance = activeInstance;
 
   useEffect(() => {
     let isMounted = true;
@@ -173,13 +175,36 @@ function MainApp() {
   const handleSelectInstance = (instanceId: string) => {
     // Moving between instance pages follows the list: a lower entry slides the page up, a higher one down.
     if (currentView === "instance-detail" && instanceId !== selectedInstanceId) {
-      const order = sortForSidebar(instances).map((i) => i.id);
+      const order = instances.map((i) => i.id);
       const from = order.indexOf(selectedInstanceId || activeInstance?.id || "");
       const to = order.indexOf(instanceId);
       if (from !== -1 && to !== -1) setViewDirection(to > from ? 1 : -1);
     }
     setSelectedInstanceId(instanceId);
     navigate("instance-detail");
+  };
+
+  /** Right-click menu of a sidebar instance: launching goes through the same entry as the cards' button. */
+  const instanceMenu = (inst: MinecraftInstance): ContextMenuEntry[] => [
+    {
+      label: t.contextMenu.launch,
+      icon: Play,
+      disabled: !!launchingInstanceIds[inst.id] || !!runningInstances[inst.id],
+      onSelect: () => launchGame(inst.id),
+    },
+    { separator: true },
+    { label: t.contextMenu.openFolder, icon: FolderOpen, onSelect: () => void instanceService.openInstanceDirectory(inst.id, "root") },
+    { label: t.contextMenu.duplicate, icon: Copy, onSelect: () => requestInstanceAction({ kind: "duplicate", instance: inst }) },
+    { label: t.contextMenu.exportInstance, icon: Upload, onSelect: () => requestInstanceAction({ kind: "export", instance: inst }) },
+    { separator: true },
+    { label: t.contextMenu.deleteInstance, icon: Trash2, danger: true, onSelect: () => requestInstanceAction({ kind: "delete", instance: inst }) },
+  ];
+  const instanceActionRequested = useInstanceAction() !== null;
+  const instanceActionMounted = useExitMount(instanceActionRequested);
+
+  const handleInstanceDeleted = (id: string) => {
+    void refreshInstances();
+    if (currentView === "instance-detail" && selectedInstanceId === id) navigate("instances");
   };
 
   const handleCreateInstance = () => setIsCreateInstanceOpen(true);
@@ -205,7 +230,7 @@ function MainApp() {
     else {
       // The open instance page wins; elsewhere this is the QuickPlay instance.
       const target = currentView === "instance-detail" ? activeInstance : homeInstance;
-      if (target && !target.needsSetup && !launchingInstanceIds[target.id] && !runningInstances[target.id]) {
+      if (target && !launchingInstanceIds[target.id] && !runningInstances[target.id]) {
         launchGame(target.id);
       }
     }
@@ -276,7 +301,15 @@ function MainApp() {
           onCreateInstance={handleCreateInstance}
           onImportInstance={handleImportInstance}
           runningInstances={runningInstances}
+          getInstanceMenu={instanceMenu}
+          unconfiguredFolders={unconfiguredFolders}
+          onInstancesChanged={refreshInstances}
         />
+        {instanceActionMounted && (
+          <Suspense fallback={null}>
+            <InstanceActionHost onDuplicated={refreshInstances} onDeleted={handleInstanceDeleted} />
+          </Suspense>
+        )}
 
         {/* Right content area: each page carries its own titlebar so both move together. */}
         <div className="relative z-10 flex flex-1 flex-col overflow-hidden">

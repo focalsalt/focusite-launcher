@@ -10,12 +10,15 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use zip::write::SimpleFileOptions;
 
-use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides, open_zip};
+use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
+#[cfg(test)]
+use focusite_modpacks::mrpack::extract_overrides;
+use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides_counted, open_zip};
 use focusite_modpacks::ModpackError;
 
 use super::import_support::{ensure_free_space, JobSession, CANCELLED_MESSAGE, EXPORT_PROGRESS_EVENT};
 use super::instance::{
-    convert_disk_config_to_summary, get_instances_dir, is_instance_busy, new_disk_config, new_instance_config, read_instance_config,
+    convert_disk_config_to_summary, get_instances_dir, instance_root, new_disk_config, new_instance_config, read_instance_config,
     unique_folder_name, update_instance_config, validate_safe_id, write_instance_config, InstanceDiskConfig,
     InstanceSummaryDto, INSTANCE_CONFIG_FILE,
 };
@@ -75,8 +78,7 @@ pub fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
 #[tauri::command]
 pub async fn set_instance_background(instance_id: String, source_path: String) -> Result<InstanceSummaryDto, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         if !inst_dir.is_dir() {
             return Err("E_INSTANCE_NOT_FOUND".into());
         }
@@ -96,8 +98,7 @@ pub async fn set_instance_background(instance_id: String, source_path: String) -
 #[tauri::command]
 pub async fn reset_instance_background(instance_id: String) -> Result<InstanceSummaryDto, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let inst_dir = instance_root(&instance_id)?;
         if !inst_dir.is_dir() {
             return Err("E_INSTANCE_NOT_FOUND".into());
         }
@@ -137,11 +138,12 @@ pub fn overlay_settings(dst: &mut InstanceDiskConfig, src: &InstanceDiskConfig) 
     dst.max_memory_mb = src.max_memory_mb;
     // The Java path is deliberately not carried over: it is machine-specific, and an archive from someone else
     // must not pick which executable the launcher runs.
-    dst.jvm_args = src.jvm_args.clone();
+    // Memory and window size have their own settings: archives made before that rule may still carry them as arguments.
+    dst.jvm_args = strip_memory_jvm_args(&src.jvm_args);
     dst.group = src.group.clone();
-    dst.custom_jvm_args = src.custom_jvm_args.clone();
+    dst.custom_jvm_args = src.custom_jvm_args.as_deref().map(strip_memory_jvm_args);
     dst.environment_vars = src.environment_vars.clone();
-    dst.custom_game_args = src.custom_game_args.clone();
+    dst.custom_game_args = src.custom_game_args.as_deref().map(strip_window_game_args);
 }
 
 /// Names of the settings in `cfg` that differ from a new instance's defaults, for the import summary.
@@ -181,7 +183,7 @@ fn read_zip_config(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Result<
     }
     // These strings later become folder and file names, so an archive from someone else must not smuggle in paths.
     let fields = [Some(cfg.version.as_str()), Some(cfg.loader.as_str()), cfg.loader_version.as_deref()];
-    if fields.into_iter().flatten().any(|v| validate_safe_id(v).is_err()) {
+    if fields.into_iter().flatten().any(|v| focusite_core::instance_path::validate_path_segment(v).is_err()) {
         return Err("E_EXPORT_UNSAFE_FIELD".into());
     }
     Ok(cfg)
@@ -241,7 +243,7 @@ pub async fn import_focusite_zip(
     finish_pack_import(&inst_dir, async {
         session.emit("overrides", "", 0, 0);
         let mut zip = open_zip(bytes).map_err(|e| e.to_string())?;
-        extract_overrides(&mut zip, &["minecraft/"], &mc_dir, &mut |done, total| {
+        let (_, skipped_links) = extract_overrides_counted(&mut zip, &["minecraft/"], &mc_dir, &mut |done, total| {
             session.check().map_err(ModpackError::InvalidArchive)?;
             session.emit("overrides", "", done as u64, total as u64);
             Ok(())
@@ -275,6 +277,7 @@ pub async fn import_focusite_zip(
             missing_mods: Vec::new(),
             is_completed: true,
             imported,
+            skipped_links,
         })
     })
     .await
@@ -300,6 +303,8 @@ pub struct ExportEntry {
     pub size_bytes: u64,
     /// Only meaningful for top-level entries: an empty folder is never selected by default.
     pub default_included: bool,
+    /// A symlink or junction: never exported, shown so its absence is explained.
+    pub is_link: bool,
 }
 
 fn dir_size(path: &Path, files: &mut usize) -> u64 {
@@ -330,7 +335,7 @@ fn resolve_rel(base: &Path, rel: &str) -> Result<PathBuf, String> {
             return Err(format!("E_EXPORT_ITEM_INVALID: {}", rel));
         }
         abs.push(part);
-        if fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
+        if focusite_core::instance_path::is_link(&abs) {
             return Err(format!("E_SYMLINK_UNSUPPORTED: {}", rel));
         }
     }
@@ -342,8 +347,7 @@ fn resolve_rel(base: &Path, rel: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) -> Result<Vec<ExportEntry>, String> {
     super::blocking(move || {
-        validate_safe_id(&instance_id)?;
-        let mc = get_instances_dir().join(&instance_id).join("minecraft");
+        let mc = instance_root(&instance_id)?.join("minecraft");
         let sub = sub_path.unwrap_or_default();
         let dir = if sub.is_empty() { mc.clone() } else { resolve_rel(&mc, &sub)? };
         let top = sub.is_empty();
@@ -355,10 +359,13 @@ pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) 
             .flatten()
             .filter_map(|e| {
                 let t = e.file_type().ok()?;
-                if t.is_symlink() {
-                    return None;
-                }
                 let name = e.file_name().to_string_lossy().to_string();
+                if t.is_symlink() {
+                    // Listed but never packed: `collect_files` skips links, so say so instead of hiding the folder.
+                    let path = if top { name.clone() } else { format!("{sub}/{name}") };
+                    let is_dir = fs::metadata(e.path()).is_ok_and(|m| m.is_dir());
+                    return Some(ExportEntry { name, path, is_dir, expandable: false, size_bytes: 0, default_included: false, is_link: true });
+                }
                 let (is_dir, size_bytes) = if t.is_dir() {
                     (true, dir_size(&e.path(), &mut 0))
                 } else {
@@ -372,6 +379,7 @@ pub async fn list_export_entries(instance_id: String, sub_path: Option<String>) 
                     path,
                     is_dir,
                     size_bytes,
+                    is_link: false,
                 })
             })
             .collect();
@@ -469,9 +477,9 @@ fn write_export(
     // Machine-specific or private: a local Java path carries the user name, environment variables may hold keys.
     cfg.java_path = None;
     cfg.environment_vars = None;
-    cfg.jvm_args = scrub_user_args(&cfg.jvm_args);
-    cfg.custom_jvm_args = cfg.custom_jvm_args.as_deref().map(scrub_user_args);
-    cfg.custom_game_args = cfg.custom_game_args.as_deref().map(scrub_user_args);
+    cfg.jvm_args = strip_memory_jvm_args(&scrub_user_args(&cfg.jvm_args));
+    cfg.custom_jvm_args = cfg.custom_jvm_args.as_deref().map(|a| strip_memory_jvm_args(&scrub_user_args(a)));
+    cfg.custom_game_args = cfg.custom_game_args.as_deref().map(|a| strip_window_game_args(&scrub_user_args(a)));
     cfg.background_source = BACKGROUND_EXTS
         .iter()
         .map(|e| format!("background.{e}"))
@@ -531,10 +539,9 @@ pub async fn export_instance(
     let session = JobSession::for_app(app, EXPORT_PROGRESS_EVENT, export_id);
     super::blocking(move || {
         validate_safe_id(&instance_id)?;
-        if is_instance_busy(&instance_id) {
-            return Err("E_EXPORT_WHILE_RUNNING".into());
-        }
-        let inst_dir = get_instances_dir().join(&instance_id);
+        let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("export"))
+            .map_err(|_| "E_EXPORT_WHILE_RUNNING".to_string())?;
+        let inst_dir = instance_root(&instance_id)?;
         let cfg = read_instance_config(&inst_dir)?;
         let dest = PathBuf::from(&dest_path);
         if !dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
@@ -668,6 +675,17 @@ mod tests {
         let evil_bytes = fs::read(&evil_zip).unwrap();
         assert!(read_zip_config(&mut open_zip(&evil_bytes).unwrap()).is_err());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn imported_archives_lose_memory_and_window_arguments() {
+        let mut src = new_disk_config("a", "a", "1.20.1", "fabric", None);
+        src.custom_jvm_args = Some(vec!["-Xmx8G".into(), "-Xss4m".into()]);
+        src.custom_game_args = Some(vec!["--width".into(), "800".into(), "--demo".into()]);
+        let mut dst = new_disk_config("b", "b", "1.20.1", "fabric", None);
+        overlay_settings(&mut dst, &src);
+        assert_eq!(dst.custom_jvm_args, Some(vec!["-Xss4m".to_string()]));
+        assert_eq!(dst.custom_game_args, Some(vec!["--demo".to_string()]));
     }
 
     #[test]

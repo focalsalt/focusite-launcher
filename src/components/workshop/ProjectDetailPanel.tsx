@@ -1,8 +1,9 @@
 import { SPRING_PANEL } from "@/lib/motion";
 import React from "react";
 import { motion } from "motion/react";
-import { AlertTriangle, Clock, Download, ExternalLink, Heart, Loader2, Package, Scale, X } from "lucide-react";
+import { AlertTriangle, Clock, Download, ExternalLink, Heart, Package, Scale, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Markdown } from "@/components/ui/Markdown";
@@ -115,10 +116,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
           <div role="group" aria-labelledby="detail-version" className="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
             <span id="detail-version" className="text-xs font-semibold text-slate-300">{t.workshopWin.selectVersion}</span>
             {isLoading && versions.length === 0 ? (
-              <div className="flex h-8 items-center gap-2 text-xs text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-light" />
-                {t.workshopWin.detailLoading}
-              </div>
+              <Skeleton className="h-8 w-full rounded-xl" aria-label={t.workshopWin.detailLoading} />
             ) : versions.length === 0 ? (
               <div className="flex h-8 items-center rounded-xl border border-white/10 bg-black/20 px-3 text-xs italic text-slate-400">
                 {t.workshopWin.noCompatVersions}
@@ -148,7 +146,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
             {current && (
               <p className="truncate font-mono text-3xs text-slate-400">
                 {current.game_versions.slice(-4).join(", ")}
-                {current.loaders.length > 0 && ` · ${current.loaders.join(", ")}`}
+                {projectType !== "datapack" && current.loaders.length > 0 && ` · ${current.loaders.join(", ")}`}
               </p>
             )}
             {current && warnGameVersion && !current.game_versions.includes(warnGameVersion) && (
@@ -185,7 +183,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
               <div className="col-span-2 flex flex-wrap gap-1.5 pt-1">
                 {detail.categories.map((c) => (
                   <Badge key={c} variant="outline" className="border-white/10 px-1.5 py-0 text-3xs font-normal">
-                    {formatCategory(c)}
+                    {formatCategory(c, t.workshopTags.tags)}
                   </Badge>
                 ))}
               </div>
@@ -195,9 +193,10 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
           <div className="space-y-1.5">
             <h4 className="text-xs font-semibold text-slate-300">{t.workshopWin.detailAbout}</h4>
             {!detail ? (
-              <div className="flex items-center gap-2 py-4 text-xs text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-light" />
-                {t.workshopWin.detailLoading}
+              <div className="space-y-2 py-2" aria-label={t.workshopWin.detailLoading}>
+                <Skeleton className="h-3 w-full" />
+                <Skeleton className="h-3 w-11/12" />
+                <Skeleton className="h-3 w-3/4" />
               </div>
             ) : (
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
