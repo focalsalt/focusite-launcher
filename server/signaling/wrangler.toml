@@ -51,9 +51,10 @@ name = "JOIN_LIMIT"
 namespace_id = "1004"
 simple = { limit = 10, period = 60 }
 
-# Login verification (optional). Mojang refuses Cloudflare's addresses, so the Worker asks server/mojang-proxy instead.
-# While VERIFY_URL is unset, logins are not verified (only the short re-login lock applies).
-# To turn it on: run server/mojang-proxy on a normal host, uncomment the next two lines and fill in its origin,
+# Login verification (required). Mojang refuses Cloudflare's addresses, so the Worker asks server/mojang-proxy instead.
+# Without VERIFY_URL and VERIFY_KEY every launcher login is refused (503), so nobody can sign in as another player.
+# To set it up: run server/mojang-proxy on a normal host, uncomment the next two lines and fill in its origin,
 # then store the proxy's key with `wrangler secret put VERIFY_KEY`, and deploy.
-# [vars]
-# VERIFY_URL = "https://REPLACE-WITH-PROXY-HOST"
+# For local development only, `ALLOW_UNVERIFIED_LOGINS = "1"` in [vars] lets logins through unchecked.
+[vars]
+VERIFY_URL = "https://mojang-proxy-831572587889.asia-east1.run.app"
