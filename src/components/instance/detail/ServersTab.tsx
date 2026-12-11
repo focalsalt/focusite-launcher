@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Button } from "@/components/ui/button";
-import { Activity, FolderOpen, Pencil, Play, Plus, Server, Trash2 } from "lucide-react";
+import { FolderOpen, Pencil, Play, Plus, Server, Trash2 } from "lucide-react";
 import { instanceService } from "@/services/instanceService";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -54,13 +54,28 @@ interface ServersTabProps {
 export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setServers, onLaunch, isLaunching, isRunning, tabDirection, ref }: ServersTabProps) => {
   const { t } = useI18n();
   const [pingResults, setPingResults] = useState<Record<string, ServerPingResult | null>>({});
-  const [isPinging, setIsPinging] = useState<Record<string, boolean>>({});
+  /** Addresses already asked, so each server is pinged once per visit instead of by a button. */
+  const pinged = useRef(new Set<string>());
   /** The dialog's target: "new", the index of the server being edited, or closed. */
   const [dialogTarget, setDialogTarget] = useState<"new" | number | null>(null);
   const [newServerName, setNewServerName] = useState<string>("");
   const [newServerIp, setNewServerIp] = useState<string>("");
   const [packMode, setPackMode] = useState<PackMode>("prompt");
   const isEditing = typeof dialogTarget === "number";
+
+  useEffect(() => {
+    for (const server of servers) {
+      const ip = server.ip;
+      if (pinged.current.has(ip)) continue;
+      pinged.current.add(ip);
+      const parts = ip.split(":");
+      const port = parts.length > 1 ? parseInt(parts[1], 10) : 25565;
+      instanceService
+        .pingServer(parts[0], isNaN(port) ? undefined : port)
+        .then((res) => setPingResults((prev) => ({ ...prev, [ip]: res })))
+        .catch(() => setPingResults((prev) => ({ ...prev, [ip]: null })));
+    }
+  }, [servers]);
 
   const openDialog = (target: "new" | number) => {
     const server = typeof target === "number" ? servers[target] : undefined;
@@ -120,22 +135,6 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {servers.map((server, idx) => {
                       const ping = pingResults[server.ip];
-                      const pinging = isPinging[server.ip];
-
-                      const handlePing = async () => {
-                        setIsPinging((prev) => ({ ...prev, [server.ip]: true }));
-                        try {
-                          const parts = server.ip.split(":");
-                          const host = parts[0];
-                          const port = parts.length > 1 ? parseInt(parts[1], 10) : 25565;
-                          const res = await instanceService.pingServer(host, isNaN(port) ? undefined : port);
-                          setPingResults((prev) => ({ ...prev, [server.ip]: res }));
-                        } catch (_) {
-                          setPingResults((prev) => ({ ...prev, [server.ip]: null }));
-                        } finally {
-                          setIsPinging((prev) => ({ ...prev, [server.ip]: false }));
-                        }
-                      };
 
                       return (
                         <div
@@ -170,31 +169,16 @@ export const ServersTab: React.FC<ServersTabProps> = ({ instance, servers, setSe
                                 {server.ip}
                                 {ping ? ` • ${ping.online_players}/${ping.max_players}` : ""}
                               </p>
-                              <p className="text-2xs text-slate-400 mt-1 truncate">
-                                {ping ? (
+                              {ping && (
+                                <p className="text-2xs text-slate-400 mt-1 truncate">
                                   <span className="text-slate-300">{localizeBackendText(ping.motd)}</span>
-                                ) : (
-                                  t.servers.notPinged
-                                )}
-                              </p>
+                                </p>
+                              )}
                             </div>
                           </div>
 
                           <div className="mt-3.5 pt-2.5 border-t border-white/5 flex items-center justify-between text-xs">
                             <div className="flex items-center gap-1.5">
-                              <Tip label={t.servers.pingAttr}>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={handlePing}
-                                  disabled={pinging}
-                                  className="h-7 px-2 text-slate-400 hover:text-white"
-                                >
-                                  <Activity className={cn("w-3.5 h-3.5 mr-1", pinging && "animate-spin")} />
-                                  Ping
-                                </Button>
-                              </Tip>
-
                               <Tip label={t.servers.editAttr}>
                                 <Button
                                   size="sm"

@@ -314,16 +314,8 @@
         align-items: center;
       }
 
-      .brand-title {
-        font-size: 16px;
-        font-weight: 700;
-        letter-spacing: 0.06em;
-        color: #f8fafc;
-        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
-      }
-
       .progress-track {
-        margin-top: 12px;
+        margin-top: 10px;
         width: 148px;
         height: 2px;
         border-radius: 999px;
@@ -341,7 +333,6 @@
       }
 
       .brand-subtitle {
-        margin-top: 10px;
         font-size: 11.5px;
         color: #94a3b8;
         letter-spacing: 0.03em;
@@ -440,11 +431,10 @@
       </div>
 
       <div class="brand-block" data-tauri-drag-region>
-        <div class="brand-title" data-tauri-drag-region>Focusite Launcher</div>
+        <div class="brand-subtitle" data-tauri-drag-region>準備中...</div>
         <div class="progress-track" data-tauri-drag-region>
           <div class="progress-beam"></div>
         </div>
-        <div class="brand-subtitle" data-tauri-drag-region>正在載入核心模組與驗證身分...</div>
       </div>
     </div>
 
@@ -456,7 +446,7 @@
         if (lang !== "zh-TW" && lang !== "en-US") lang = navigator.language.toLowerCase().indexOf("zh") === 0 ? "zh-TW" : "en-US";
         if (lang !== "en-US") return;
         document.documentElement.lang = lang;
-        document.querySelector(".brand-subtitle").textContent = "Loading and checking your account...";
+        document.querySelector(".brand-subtitle").textContent = "Getting ready...";
       })();
 
       (function() {

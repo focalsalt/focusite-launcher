@@ -4,7 +4,6 @@ members = [
     "src-tauri",
     "crates/focusite-core",
     "crates/focusite-auth",
-    "crates/focusite-cas",
     "crates/focusite-download",
     "crates/focusite-diagnostic",
     "crates/focusite-p2p",

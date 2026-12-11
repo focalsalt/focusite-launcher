@@ -1,4 +1,5 @@
 import { useInstanceFiles } from "@/lib/useInstanceFiles";
+import { useInstanceActions } from "@/lib/useInstanceActions";
 import { TabSkeleton } from "@/components/instance/detail/shared";
 import { RenameInstanceDialog } from "@/components/instance/detail/RenameInstanceDialog";
 import { InlineInstanceName } from "@/components/instance/detail/InlineInstanceName";
@@ -24,6 +25,7 @@ import {
   Pencil,
   Terminal,
   PackageOpen,
+  Info,
 } from "lucide-react";
 import { ChangeVersionLoaderDialog } from "@/components/instance/ChangeVersionLoaderDialog";
 import { ExportInstanceDialog } from "@/components/instance/ExportInstanceDialog";
@@ -42,7 +44,6 @@ import { SettingsTab } from "@/components/instance/detail/SettingsTab";
 import { InstanceDetailSubNav, MinecraftInstance, VersionCapabilities } from "@/types/navigation";
 import {
   instanceService,
-  ModFileInfo,
   JavaInstallationDto,
   ServerEntry,
 } from "@/services/instanceService";
@@ -143,50 +144,18 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   const handleToggleShowLog = async (checked: boolean) => {
     if (!instance) return;
     dispatchSettings({ type: "change", changes: { showLogOnLaunch: checked } });
-    try {
-      const updated = await instanceService.updateInstanceSettings(instance.id, {
-        showLogOnLaunch: checked,
-      });
-      if (onInstanceUpdated) {
-        onInstanceUpdated(updated);
-      }
-    } catch (err) {
-      console.error("Failed to persist showLogOnLaunch:", err);
-    }
+    await saveSettings({ showLogOnLaunch: checked }, "showLogOnLaunch");
   };
 
   /** Moves the slider only; the value is saved when the pointer is released. */
   const handleRamChange = (val: number) => dispatchSettings({ type: "change", changes: { maxRam: val } });
 
-  const handleRamCommit = async (val: number) => {
-    if (!instance) return;
-    try {
-      const updated = await instanceService.updateInstanceSettings(instance.id, {
-        maxMemoryMb: val,
-        minMemoryMb: minRam,
-      });
-      if (onInstanceUpdated) {
-        onInstanceUpdated(updated);
-      }
-    } catch (err) {
-      console.error("Failed to persist RAM settings:", err);
-    }
-  };
+  const handleRamCommit = (val: number) => saveSettings({ maxMemoryMb: val, minMemoryMb: minRam }, "RAM settings");
 
   const handleJavaChange = async (path: string) => {
     if (!instance) return;
     dispatchSettings({ type: "change", changes: { javaPath: path } });
-    const finalJava = path.trim() === "" ? null : path.trim();
-    try {
-      const updated = await instanceService.updateInstanceSettings(instance.id, {
-        javaPath: finalJava,
-      });
-      if (onInstanceUpdated) {
-        onInstanceUpdated(updated);
-      }
-    } catch (err) {
-      console.error("Failed to persist Java selection:", err);
-    }
+    await saveSettings({ javaPath: path.trim() === "" ? null : path.trim() }, "Java selection");
   };
 
   const [isRenameOpen, setIsRenameOpen] = useState<boolean>(false);
@@ -204,86 +173,14 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   // 真實磁碟模組、核心模組、材質包、光影包、存檔與截圖：依實例快取，第二次開啟不再顯示 Skeleton
   const { files, isLoading: isLoadingFiles, refresh: refreshInstanceFiles, patch } = useInstanceFiles(instance);
   const { mods, coremods, resourcepacks, shaderpacks, worlds, servers, screenshots } = files;
-  const setMods = (u: React.SetStateAction<ModFileInfo[]>) => patch("mods", u);
-  const setCoremods = (u: React.SetStateAction<ModFileInfo[]>) => patch("coremods", u);
   const setServers: React.Dispatch<React.SetStateAction<ServerEntry[]>> = (u) => patch("servers", u);
 
   // A tab's selection bar is showing: the scroll fade must keep off it.
   const [barShown, setBarShown] = useState(false);
 
-  // Changing mods while the game runs needs the user's go-ahead first.
-  const [pendingToggle, setPendingToggle] = useState<{ run: () => void } | null>(null);
-  const toggleMod = (filename: string, enabled: boolean) =>
-    isRunning ? setPendingToggle({ run: () => void applyToggleMod(filename, enabled) }) : applyToggleMod(filename, enabled);
-  const toggleCoremod = (filename: string, enabled: boolean) =>
-    isRunning ? setPendingToggle({ run: () => void applyToggleCoremod(filename, enabled) }) : applyToggleCoremod(filename, enabled);
-
-  const bulkToggle = async (kind: "mods" | "coremods" | "resourcepacks" | "shaderpacks", filenames: string[], enabled: boolean) => {
-    if (!instance) return;
-    const run = async () => {
-      const list = { mods, coremods, resourcepacks, shaderpacks }[kind];
-      const isPack = kind === "resourcepacks" || kind === "shaderpacks";
-      const toggle = (f: string) =>
-        isPack
-          ? instanceService.togglePackState(instance.id, kind, f, enabled)
-          : kind === "mods"
-            ? instanceService.toggleModState(instance.id, f, enabled)
-            : instanceService.toggleCoremodState(instance.id, f, enabled);
-      // Only entries that are not already in the wanted state; folder packs cannot be switched.
-      const todo = filenames.filter((f) => {
-        const e = list.find((m) => m.filename === f);
-        return e && e.enabled !== enabled && !("isDirectory" in e && e.isDirectory);
-      });
-      const results = await Promise.allSettled(todo.map(toggle));
-      const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (failed) toast(toUserMessage(failed.reason), "error");
-      refreshInstanceFiles();
-    };
-    if (isRunning) setPendingToggle({ run: () => void run() });
-    else await run();
-  };
-
-  const togglePack = (kind: "resourcepacks" | "shaderpacks", filename: string, enabled: boolean) => bulkToggle(kind, [filename], enabled);
-
-  const bulkDelete = async (kind: "mods" | "coremods" | "resourcepacks" | "shaderpacks", filenames: string[]) => {
-    if (!instance) return;
-    try {
-      await instanceService.deleteInstanceFiles(instance.id, kind, filenames);
-    } catch (err) {
-      toast(toUserMessage(err), "error");
-    }
-    refreshInstanceFiles();
-  };
-
-  const applyToggleMod = async (filename: string, enabled: boolean) => {
-    if (!instance) return;
-    setMods((prev) =>
-      prev.map((m) => (m.filename === filename ? { ...m, enabled } : m))
-    );
-    try {
-      await instanceService.toggleModState(instance.id, filename, enabled);
-      const updated = await instanceService.listInstanceMods(instance.id);
-      setMods(updated);
-    } catch (err) {
-      console.error("Failed to toggle mod:", err);
-      refreshInstanceFiles();
-    }
-  };
-
-  const applyToggleCoremod = async (filename: string, enabled: boolean) => {
-    if (!instance) return;
-    setCoremods((prev) =>
-      prev.map((m) => (m.filename === filename ? { ...m, enabled } : m))
-    );
-    try {
-      await instanceService.toggleCoremodState(instance.id, filename, enabled);
-      const updated = await instanceService.listInstanceCoremods(instance.id);
-      setCoremods(updated);
-    } catch (err) {
-      console.error("Failed to toggle coremod:", err);
-      refreshInstanceFiles();
-    }
-  };
+  // Changing mods while the game runs needs the user's go-ahead first (`pendingToggle`).
+  const { toggleMod, toggleCoremod, togglePack, bulkToggle, bulkDelete, saveSettings, pendingToggle, confirmPending, cancelPending } =
+    useInstanceActions({ instance, isRunning, files, patch, refresh: refreshInstanceFiles, onInstanceUpdated });
 
   // 可自訂背景圖狀態
   // The background lives in the instance folder; `bgVersion` busts the webview cache when it is replaced.
@@ -510,19 +407,21 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               }}
             />
             <div className="flex items-center gap-2">
-              <p className="text-2xs text-slate-400 drop-shadow">
+              <p className="min-w-0 truncate text-2xs text-slate-400 drop-shadow">
                 Minecraft {instance.version} - {instance.loader}{instance.loaderVersion ? ` ${instance.loaderVersion}` : ""}
-                {instance.description && (
-                  <span className="text-2xs text-slate-300 drop-shadow line-clamp-1">
-                    ｜{instance.description}
-                  </span>
-                )}
               </p>
+              {instance.description && (
+                <Tip label={<span className="block max-w-xs whitespace-pre-wrap break-words">{instance.description}</span>}>
+                  <span className="shrink-0 cursor-help text-slate-400 hover:text-slate-200" aria-label={instance.description}>
+                    <Info className="h-3.5 w-3.5" />
+                  </span>
+                </Tip>
+              )}
               <Tip label={t.inst.changeVersionAttr}>
                 <button
                   type="button"
                   onClick={() => setIsChangeVersionOpen(true)}
-                  className="text-3xs text-brand-light hover:text-brand-light/80 hover:underline flex items-center gap-1 font-medium bg-black/40 px-1.5 py-0.5 rounded border border-brand-light/30 transition-all"
+                  className="shrink-0 whitespace-nowrap text-3xs text-brand-light hover:text-brand-light/80 hover:underline flex items-center gap-1 font-medium bg-black/40 px-1.5 py-0.5 rounded border border-brand-light/30 transition-all"
                 >
                   <RefreshCw className="w-2.5 h-2.5" />
                   {t.inst.changeVersionBtn}
@@ -533,7 +432,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
         </div>
 
         {/* 右側按鈕群：更換背景、開啟遊戲資料夾、立即啟動遊戲 */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
           <Tip label={t.inst.exportAttr}>
             <Button
               type="button"
@@ -674,7 +573,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
             )}
             {/* 2. 模組管理分頁 */}
             {!listLoading && activeSubTab === "mods" && caps.modsTabMode !== "hidden" && (
-              <ModsTab key="mods" instance={instance} caps={caps} mods={mods} coremods={coremods} toggleMod={toggleMod} toggleCoremod={toggleCoremod} onBulkToggle={bulkToggle} onBulkDelete={bulkDelete} tabDirection={tabDirection} />
+              <ModsTab key="mods" instance={instance} caps={caps} mods={mods} coremods={coremods} toggleMod={toggleMod} toggleCoremod={toggleCoremod} onBulkToggle={bulkToggle} onBulkDelete={bulkDelete} isRunning={isRunning} tabDirection={tabDirection} />
             )}
 
             {/* 3. 材質光影分頁 (根據版本自動適配 texturepacks / resourcepacks / shaderpacks) */}
@@ -701,23 +600,19 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
 
         {/* Where a tab's SelectionBar lands: pinned to the bottom of the page, edge to edge. */}
         <div id={SELECTION_SLOT_ID} className="sticky bottom-0 z-40 mt-auto empty:hidden" />
-        <Dialog open={!!pendingToggle} onOpenChange={(open) => !open && setPendingToggle(null)}>
+        <Dialog open={!!pendingToggle} onOpenChange={(open) => !open && cancelPending()}>
           <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle>{t.inst.modToggleRunningTitle}</DialogTitle>
             </DialogHeader>
             <p className="text-xs text-slate-300 leading-relaxed">{t.inst.modToggleRunningBody}</p>
             <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" size="sm" onClick={() => setPendingToggle(null)} className="text-xs text-slate-400 hover:text-white">
+              <Button variant="ghost" size="sm" onClick={cancelPending} className="text-xs text-slate-400 hover:text-white">
                 {t.common.cancel}
               </Button>
               <Button
                 size="sm"
-                onClick={() => {
-                  const p = pendingToggle;
-                  setPendingToggle(null);
-                  p?.run();
-                }}
+                onClick={confirmPending}
                 className="bg-brand hover:bg-brand-hover text-on-solid text-xs font-semibold"
               >
                 {t.inst.modToggleRunningConfirm}

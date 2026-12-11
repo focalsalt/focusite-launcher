@@ -1,6 +1,6 @@
 //! Live Mojang Official Launcher News and Java Patch Notes service fetching from Mojang content servers.
 
-import { isTauri } from "@/lib/tauri";
+import { isDesktop, transport } from "./transport";
 
 export interface LauncherNewsItem {
   id: string;
@@ -139,9 +139,8 @@ export const newsService = {
    * Rust backend; pages continue back to the oldest article. Pages start at 1.
    */
   async getNewsArchivePage(page: number): Promise<NewsArchivePage> {
-    if (isTauri()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const res = await invoke<NewsArchivePage>("news_fetch_archive_page", { page });
+    if (isDesktop()) {
+      const res = await transport.call<NewsArchivePage>("news_fetch_archive_page", { page });
       return {
         ...res,
         items: res.items.map((n) => ({

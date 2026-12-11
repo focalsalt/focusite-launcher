@@ -1,8 +1,7 @@
-//! Real Microsoft Device Code authentication service communicating with Tauri backend.
+//! Microsoft Device Code authentication and the stored accounts. Where the commands run (Tauri backend or the browser stand-in) is decided in `transport.ts`.
 
-import { invoke } from "@tauri-apps/api/core";
 import { UserAccount } from "@/types/navigation";
-import { isTauri } from "@/lib/tauri";
+import { transport } from "./transport";
 
 export interface DeviceCodeInfo {
   user_code: string;
@@ -19,117 +18,32 @@ export interface DevicePollResult {
   error_message?: string;
 }
 
-const LOCAL_STORAGE_ACCOUNTS_KEY = "focusite_accounts_v26";
+const { call } = transport;
 
 export const authService = {
+  /** Starts Microsoft Device Authorization flow. */
+  startDeviceCode: () => call<DeviceCodeInfo>("auth_start_device_code"),
 
-  /**
-   * Starts Microsoft Device Authorization flow.
-   */
-  async startDeviceCode(): Promise<DeviceCodeInfo> {
-    if (isTauri()) {
-      return await invoke<DeviceCodeInfo>("auth_start_device_code");
-    }
-    throw new Error("MissingClientId");
-  },
+  /** Polls token endpoint with device_code. */
+  pollDeviceCode: (deviceCode: string) => call<DevicePollResult>("auth_poll_device_code", { deviceCode }),
 
-  /**
-   * Polls token endpoint with device_code.
-   */
-  async pollDeviceCode(deviceCode: string): Promise<DevicePollResult> {
-    if (isTauri()) {
-      return await invoke<DevicePollResult>("auth_poll_device_code", {
-        deviceCode,
-      });
-    }
-    return {
-      status: "error",
-      error_message: "E_BROWSER_LOGIN_UNSUPPORTED",
-    };
-  },
+  /** Lists all stored accounts. */
+  listAccounts: () => call<UserAccount[]>("auth_list_accounts"),
 
-  /**
-   * Lists all stored accounts.
-   */
-  async listAccounts(): Promise<UserAccount[]> {
-    if (isTauri()) {
-      return await invoke<UserAccount[]>("auth_list_accounts");
-    }
+  /** Removes an account. */
+  removeAccount: (id: string) => call<void>("auth_remove_account", { id }),
 
-    const saved = localStorage.getItem(LOCAL_STORAGE_ACCOUNTS_KEY);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error("Failed to parse local accounts:", e);
-      }
-    }
-    return [];
-  },
+  /** Sets the active account. */
+  setActiveAccount: (id: string) => call<void>("auth_set_active_account", { id }),
 
-  /**
-   * Removes an account.
-   */
-  async removeAccount(id: string): Promise<void> {
-    if (isTauri()) {
-      await invoke("auth_remove_account", { id });
-      return;
-    }
+  /** Refreshes account profile and owned capes from Mojang services. */
+  refreshProfile: (id: string): Promise<UserAccount | null> =>
+    // Best effort: the caller keeps the stored profile when the refresh fails.
+    call<UserAccount | null>("auth_refresh_profile", { id }).catch((err) => {
+      console.warn("auth_refresh_profile:", err);
+      return null;
+    }),
 
-    const current = await this.listAccounts();
-    const updated = current.filter((a) => a.id !== id);
-    localStorage.setItem(LOCAL_STORAGE_ACCOUNTS_KEY, JSON.stringify(updated));
-  },
-
-  /**
-   * Sets the active account.
-   */
-  async setActiveAccount(id: string): Promise<void> {
-    if (isTauri()) {
-      await invoke("auth_set_active_account", { id });
-      return;
-    }
-
-    const current = await this.listAccounts();
-    const updated = current.map((a) => ({ ...a, isActive: a.id === id }));
-    localStorage.setItem(LOCAL_STORAGE_ACCOUNTS_KEY, JSON.stringify(updated));
-  },
-
-  /**
-   * Refreshes account profile and owned capes from Mojang services.
-   */
-  async refreshProfile(id: string): Promise<UserAccount | null> {
-    if (isTauri()) {
-      // Best effort: the caller keeps the stored profile when the refresh fails.
-      return await invoke<UserAccount>("auth_refresh_profile", { id }).catch((err) => {
-        console.warn("Tauri auth_refresh_profile:", err);
-        return null;
-      });
-    }
-    return null;
-  },
-
-  /**
-   * Updates an account's skin and cape URLs.
-   */
-  async updateAccountSkin(
-    id: string,
-    skinUrl?: string,
-    capeUrl?: string
-  ): Promise<void> {
-    if (isTauri()) {
-      await invoke("auth_update_account_skin", {
-        id,
-        skinUrl,
-        capeUrl,
-      });
-      return;
-    }
-
-    const current = await this.listAccounts();
-    const updated = current.map((a) =>
-      a.id === id ? { ...a, skinUrl: skinUrl ?? a.skinUrl, capeUrl: capeUrl ?? a.capeUrl } : a
-    );
-    localStorage.setItem(LOCAL_STORAGE_ACCOUNTS_KEY, JSON.stringify(updated));
-  },
+  /** Updates an account's skin and cape URLs. */
+  updateAccountSkin: (id: string, skinUrl?: string, capeUrl?: string) => call<void>("auth_update_account_skin", { id, skinUrl, capeUrl }),
 };

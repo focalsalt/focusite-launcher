@@ -1,7 +1,6 @@
 //! Live Mojang Version Manifest service communicating with official endpoints and BMCLAPI.
 
-import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "@/lib/tauri";
+import { transport } from "./transport";
 
 export interface VersionSummary {
   id: string;
@@ -32,12 +31,10 @@ export const manifestService = {
         ? (localStorage.getItem("focusite_download_mirror") as "official" | "bmclapi" | "mcbbs") || "official"
         : "official");
 
-    if (isTauri()) {
-      try {
-        return await invoke<VersionManifestV2>("get_version_manifest", { mirror: effectiveMirror });
-      } catch (err) {
-        console.warn("Tauri get_version_manifest IPC failed, falling back to direct fetch:", err);
-      }
+    try {
+      return await transport.call<VersionManifestV2>("get_version_manifest", { mirror: effectiveMirror });
+    } catch (err) {
+      console.warn("get_version_manifest failed, falling back to direct fetch:", err);
     }
 
     const officialUrl = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";

@@ -202,6 +202,16 @@ body {
   animation: fc-progress-slide 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+/* Progress bar of unknown length: a full-width gradient (same colour at both ends) that slides along. */
+@keyframes fc-indeterminate {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
+}
+.fc-indeterminate {
+  background-size: 200% 100%;
+  animation: fc-indeterminate 1.4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fc-boot-glow,
   .fc-boot-loader .fc-hex-ripple,
@@ -215,6 +225,7 @@ body {
   .fc-boot-loader .fc-reticle-bl,
   .fc-boot-loader .fc-reticle-br,
   .fc-boot-loader .fc-core,
+  .fc-indeterminate,
   .fc-boot-progress-beam {
     animation: none !important;
   }

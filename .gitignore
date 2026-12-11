@@ -75,7 +75,7 @@ runtime/
 java/
 cache/
 crash-reports/
-docs/
+focal-docs/
 
 # ------------------------------------------------------------------------------
 # 5. Environment & Secrets
