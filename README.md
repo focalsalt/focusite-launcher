@@ -65,3 +65,7 @@ $env:MICROSOFT_CLIENT_ID = "<your Azure client ID>"; pnpm tauri build
 - `src/` – React UI (`views/`, `components/`, `services/` call the Rust commands, `i18n/` zh-TW and en-US)
 - `src-tauri/` – Tauri app and commands
 - `crates/` – `focusite-core`, `-auth`, `-download`, `-modpacks`, `-cas`, `-p2p`, `-diagnostic`
+
+## License
+
+The source code is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Game assets, fonts and other third-party material are not covered; see [THIRD_PARTY.md](THIRD_PARTY.md).
