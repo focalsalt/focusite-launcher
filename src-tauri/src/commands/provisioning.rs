@@ -724,8 +724,10 @@ mod tests {
     }
 
     /// Collects reports as `(step, message, current, total, speed)`.
+    type Report = (String, String, u64, u64, u64);
+
     #[derive(Default)]
-    struct RecordingSink(std::sync::Mutex<Vec<(String, String, u64, u64, u64)>>);
+    struct RecordingSink(std::sync::Mutex<Vec<Report>>);
 
     impl ProgressSink for RecordingSink {
         fn report(&self, step: &str, message: &str, current: u64, total: u64, speed: u64) {

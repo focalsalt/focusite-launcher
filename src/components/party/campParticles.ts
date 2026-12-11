@@ -11,7 +11,6 @@ import {
   Vector3,
 } from "three";
 import lavaUrl from "@/assets/party/particle/lava.png";
-import fireflyUrl from "@/assets/party/particle/firefly.png";
 import type { McUniforms } from "./campWorld";
 import { BLOCK } from "./campWorld";
 import { B, Voxels } from "./campTerrain";
@@ -23,9 +22,6 @@ const cherryUrls = Object.values(import.meta.glob("../../assets/party/particle/c
 /** Four sprites each of orange, red and yellow, in that order (the glob sorts by path). */
 const poplarUrls = Object.values(import.meta.glob("../../assets/party/particle/*_poplar_*.png", { eager: true, import: "default" })) as string[];
 const paleUrls = Object.values(import.meta.glob("../../assets/party/particle/pale_oak_*.png", { eager: true, import: "default" })) as string[];
-const genericByName = import.meta.glob("../../assets/party/particle/generic_*.png", { eager: true, import: "default" }) as Record<string, string>;
-/** generic_0..7 in order; SmokeParticle plays them from 7 down to 0 over its life. */
-const genericUrls = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => genericByName[`../../assets/party/particle/generic_${i}.png`]);
 
 /** FoliageColor.FOLIAGE_BIRCH, for the tinted falling leaves. */
 const BIRCH_FOLIAGE: Rgb = [0x80 / 255, 0xa7 / 255, 0x55 / 255];
@@ -101,11 +97,63 @@ const jitter = (xa: number, ya: number, za: number): [number, number, number] =>
 
 const baseSize = () => 0.1 * (rnd() * 0.5 + 0.5) * 2;
 
+const makeSpriteCanvas = (draw: (g: CanvasRenderingContext2D) => void): HTMLCanvasElement => {
+  const c = document.createElement("canvas");
+  c.width = c.height = 8;
+  draw(c.getContext("2d")!);
+  return c;
+};
+
+/** Procedural 8x8 firefly sprite: single warm pale-yellow pixel. */
+const createFireflySprite = (): HTMLCanvasElement =>
+  makeSpriteCanvas((g) => {
+    g.fillStyle = "#FFFDE6";
+    g.fillRect(3, 3, 1, 1);
+  });
+
+/** Procedural 8x8 blocky smoke sprites (0..7), growing from 1px to a rounded 6x6 puff. */
+const createGenericSprites = (): HTMLCanvasElement[] => {
+  const stages: Array<Array<[number, number, number, number]>> = [
+    [[3, 3, 1, 1]],
+    [[3, 3, 2, 1]],
+    [[3, 3, 2, 2]],
+    [[3, 2, 2, 4], [2, 3, 4, 2]],
+    [[3, 2, 2, 4], [2, 3, 4, 2], [2, 2, 1, 1], [5, 5, 1, 1]],
+    [[2, 2, 4, 4]],
+    [[2, 1, 4, 6], [1, 2, 6, 4]],
+    [[2, 1, 4, 6], [1, 2, 6, 4], [1, 1, 1, 1], [6, 1, 1, 1], [1, 6, 1, 1], [6, 6, 1, 1]],
+  ];
+  return stages.map((rects) =>
+    makeSpriteCanvas((g) => {
+      g.fillStyle = "#FFFFFF";
+      for (const [x, y, w, h] of rects) g.fillRect(x, y, w, h);
+    }),
+  );
+};
+
 /** Campfire smoke and embers, falling birch leaves and fireflies, drawn as camera-facing quads lit by the lightmap. */
 export const createParticles = async (u: McUniforms) => {
   // Pack every sprite into one 16px-cell atlas.
-  const urls = [...smokeUrls, ...leafUrls, lavaUrl, fireflyUrl, ...genericUrls, ...cherryUrls, ...poplarUrls, ...paleUrls];
-  const images = await Promise.all(urls.map((url) => new TextureLoader().loadAsync(url).then((t) => t.image as HTMLImageElement)));
+  const loadImg = (url: string) => new TextureLoader().loadAsync(url).then((t) => t.image as HTMLImageElement);
+  const [smokeImgs, leafImgs, lavaImg, cherryImgs, poplarImgs, paleImgs] = await Promise.all([
+    Promise.all(smokeUrls.map(loadImg)),
+    Promise.all(leafUrls.map(loadImg)),
+    loadImg(lavaUrl),
+    Promise.all(cherryUrls.map(loadImg)),
+    Promise.all(poplarUrls.map(loadImg)),
+    Promise.all(paleUrls.map(loadImg)),
+  ]);
+  const genericSprites = createGenericSprites();
+  const images: Array<HTMLImageElement | HTMLCanvasElement> = [
+    ...smokeImgs,
+    ...leafImgs,
+    lavaImg,
+    createFireflySprite(),
+    ...genericSprites,
+    ...cherryImgs,
+    ...poplarImgs,
+    ...paleImgs,
+  ];
   const cols = 8;
   const rows = Math.ceil(images.length / cols);
   const canvas = document.createElement("canvas");
@@ -128,7 +176,7 @@ export const createParticles = async (u: McUniforms) => {
   const LAVA = LEAF0 + leafUrls.length;
   const FIREFLY = LAVA + 1;
   const GENERIC0 = FIREFLY + 1;
-  const CHERRY0 = GENERIC0 + genericUrls.length;
+  const CHERRY0 = GENERIC0 + genericSprites.length;
   const POPLAR0 = CHERRY0 + cherryUrls.length;
   const PALE0 = POPLAR0 + poplarUrls.length;
   /** Leaves whose falling sprites come coloured: [first sprite, count]. */

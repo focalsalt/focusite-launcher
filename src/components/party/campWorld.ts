@@ -563,12 +563,16 @@ export const loadCampWorld = async (u: McUniforms, flatDir: [number, number], on
   const grassSide = compositeGrassSide(grassSideBase, grassOverlay, biome.grass);
   const litLog = interpolatedStrip(litStrip, 4, 1);
   textures.push(grassSide, litLog.tex);
-  // Frame times from the .mcmeta files (ticks / 20).
+  const stripFrames = (t: Texture) => {
+    const img = t.image as HTMLImageElement;
+    return img.width > 0 ? Math.max(1, Math.floor(img.height / img.width)) : 1;
+  };
+  // Frame times from the .mcmeta files (ticks / 20); static 1-frame textures are skipped.
   const animated: Animated[] = [
-    { tex: fire, frames: 8, frameTime: 0.1 },
-    { tex: water, frames: 32, frameTime: 0.1 },
-    { tex: fireflyGlow, frames: 10, frameTime: 0.15 },
-  ];
+    { tex: fire, frames: stripFrames(fire), frameTime: 0.1 },
+    { tex: water, frames: stripFrames(water), frameTime: 0.1 },
+    { tex: fireflyGlow, frames: stripFrames(fireflyGlow), frameTime: 0.15 },
+  ].filter((a) => a.frames > 1);
   for (const a of animated) a.tex.repeat.set(1, 1 / a.frames);
 
   /* --- voxels: the island from camp.nbt plus generated terrain around it --- */

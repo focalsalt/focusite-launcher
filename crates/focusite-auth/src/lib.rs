@@ -32,9 +32,30 @@ pub enum AuthError {
     KeyringError(String),
 }
 
+impl AuthError {
+    /// The request did not get an answer worth believing (no network yet, a timeout, rate limiting, a server error),
+    /// so a login must not be called expired because of it.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            AuthError::Network(_) => true,
+            AuthError::AuthFailed(msg) => msg.contains("HTTP 429") || msg.contains("HTTP 5"),
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_missing_answers_are_transient() {
+        assert!(AuthError::AuthFailed("Fetch Minecraft profile failed with HTTP 503 Service Unavailable".into()).is_transient());
+        assert!(AuthError::AuthFailed("Fetch Minecraft profile failed with HTTP 429 Too Many Requests".into()).is_transient());
+        assert!(!AuthError::AuthFailed("Fetch Minecraft profile failed with HTTP 401 Unauthorized".into()).is_transient());
+        assert!(!AuthError::AuthFailed("Refresh Microsoft OAuth token failed: invalid_grant".into()).is_transient());
+        assert!(!AuthError::NoMinecraftEntitlement.is_transient());
+    }
 
     #[test]
     fn test_auth_error_display() {

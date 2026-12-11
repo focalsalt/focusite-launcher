@@ -241,41 +241,72 @@ pub(super) async fn silent_refresh(
     old_mc_token: &str,
     refresh_token: &str,
 ) -> Result<xbox::MinecraftProfileResponse, String> {
-    let client_id = oauth::get_microsoft_client_id().map_err(|e| e.to_string())?;
-    let new_oauth = oauth::refresh_oauth_token(client, &client_id, refresh_token)
-        .await
-        .map_err(|e| e.to_string())?;
+    silent_refresh_typed(client, id, old_mc_token, refresh_token).await.map_err(|e| e.to_string())
+}
+
+async fn silent_refresh_typed(
+    client: &reqwest::Client,
+    id: &str,
+    old_mc_token: &str,
+    refresh_token: &str,
+) -> Result<xbox::MinecraftProfileResponse, focusite_auth::AuthError> {
+    let client_id = oauth::get_microsoft_client_id()?;
+    let new_oauth = oauth::refresh_oauth_token(client, &client_id, refresh_token).await?;
     let refresh = new_oauth.refresh_token.as_deref().unwrap_or(refresh_token);
     // Microsoft rotates refresh tokens: keep the new one now, so a failure in a later step cannot lose it.
     let _ = focusite_auth::keyring_store::CredentialStore::save_credentials(id, old_mc_token, Some(refresh));
-    let (mc, profile) = xbox::login_chain(client, &new_oauth.access_token)
-        .await
-        .map_err(|e| e.to_string())?;
+    let (mc, profile) = xbox::login_chain(client, &new_oauth.access_token).await?;
     let _ = focusite_auth::keyring_store::CredentialStore::save_credentials(id, &mc.access_token, Some(refresh));
     Ok(profile)
 }
 
+/// Microsoft rotates the refresh token on every use, so two overlapping refreshes of one login make the second fail
+/// with a dead token and report an expired login. Refreshes therefore run one at a time; a waiting call then finds
+/// the tokens the first one saved.
+static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tauri::command]
 pub async fn auth_refresh_profile(id: String) -> Result<UserAccountDto, String> {
+    let _one_at_a_time = REFRESH_LOCK.lock().await;
     let client = super::http();
-    let maybe_creds = focusite_auth::keyring_store::CredentialStore::get_credentials(&id)
-        .map_err(super::ctx("E_CREDENTIAL_READ_FAILED"))?;
-    let had_creds = maybe_creds.is_some();
 
     // 1. The cached Minecraft token; when it has expired, a silent refresh with the Microsoft refresh token.
+    // Just after boot or reconnecting the network may not answer yet: that is retried (reading the credentials
+    // again each time, as a refresh that half-worked has saved new ones) and never reported as an expired login.
     let mut profile = None;
-    if let Some((mc_token, maybe_refresh)) = maybe_creds {
-        match xbox::fetch_minecraft_profile(client, &mc_token).await {
-            Ok(p) => profile = Some(p),
-            Err(_) => {
-                if let Some(refresh_token) = maybe_refresh {
-                    match silent_refresh(client, &id, &mc_token, &refresh_token).await {
-                        Ok(p) => profile = Some(p),
-                        Err(e) => tracing::warn!("Silent refresh failed for account {}: {}", id, e),
+    let mut had_creds = false;
+    let mut unreachable = false;
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(attempt * attempt)).await;
+        }
+        let maybe_creds = focusite_auth::keyring_store::CredentialStore::get_credentials(&id)
+            .map_err(super::ctx("E_CREDENTIAL_READ_FAILED"))?;
+        had_creds = maybe_creds.is_some();
+        unreachable = false;
+        if let Some((mc_token, maybe_refresh)) = maybe_creds {
+            match xbox::fetch_minecraft_profile(client, &mc_token).await {
+                Ok(p) => profile = Some(p),
+                Err(e) if e.is_transient() => unreachable = true,
+                Err(_) => {
+                    if let Some(refresh_token) = maybe_refresh {
+                        match silent_refresh_typed(client, &id, &mc_token, &refresh_token).await {
+                            Ok(p) => profile = Some(p),
+                            Err(e) => {
+                                unreachable = e.is_transient();
+                                tracing::warn!("Silent refresh failed for account {}: {}", id, e);
+                            }
+                        }
                     }
                 }
             }
         }
+        if profile.is_some() || !unreachable {
+            break;
+        }
+    }
+    if profile.is_none() && unreachable {
+        return Err("E_CONNECTION".into());
     }
     let has_token = profile.is_some();
 

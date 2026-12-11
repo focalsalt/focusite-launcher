@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Camera,
+  CanvasTexture,
   DoubleSide,
   Group,
   Mesh,
@@ -19,14 +20,12 @@ import {
   Vector3,
 } from "three";
 import sunUrl from "@/assets/party/environment/sun.png";
-import cloudsUrl from "@/assets/party/environment/clouds.png";
 import rainUrl from "@/assets/party/environment/rain.png";
 import snowUrl from "@/assets/party/environment/snow.png";
 import fullMoonUrl from "@/assets/party/environment/moon/full_moon.png";
 import waningGibbousUrl from "@/assets/party/environment/moon/waning_gibbous.png";
 import thirdQuarterUrl from "@/assets/party/environment/moon/third_quarter.png";
 import waningCrescentUrl from "@/assets/party/environment/moon/waning_crescent.png";
-import newMoonUrl from "@/assets/party/environment/moon/new_moon.png";
 import waxingCrescentUrl from "@/assets/party/environment/moon/waxing_crescent.png";
 import firstQuarterUrl from "@/assets/party/environment/moon/first_quarter.png";
 import waxingGibbousUrl from "@/assets/party/environment/moon/waxing_gibbous.png";
@@ -35,8 +34,8 @@ import { Env, RENDER_DISTANCE, Rgba, sunSide } from "./environment";
 import type { Rgb } from "./lightmap";
 import type { McUniforms } from "./campWorld";
 
-/** timeline/moon.json: one phase per day, starting at full moon. */
-const MOON_PHASES = [fullMoonUrl, waningGibbousUrl, thirdQuarterUrl, waningCrescentUrl, newMoonUrl, waxingCrescentUrl, firstQuarterUrl, waxingGibbousUrl];
+/** timeline/moon.json: one phase per day, starting at full moon (null = procedural new moon). */
+const MOON_PHASES: Array<string | null> = [fullMoonUrl, waningGibbousUrl, thirdQuarterUrl, waningCrescentUrl, null, waxingCrescentUrl, firstQuarterUrl, waxingGibbousUrl];
 /** visual/cloud_height minus the camp ground's height (sea level 63, ground at 64). */
 const CLOUD_ABOVE_GROUND = 192.33 - 64;
 /** CloudRenderer: 12x12 block cells, 4 blocks thick, drifting 0.03 blocks per tick. */
@@ -54,6 +53,26 @@ const loader = new TextureLoader();
 /** Sky textures are sampled raw: these shaders output Minecraft-space colours directly, as the game does. */
 const rawTexture = async (url: string): Promise<Texture> => {
   const t = await loader.loadAsync(url);
+  t.magFilter = NearestFilter;
+  t.minFilter = NearestFilter;
+  t.generateMipmaps = false;
+  t.colorSpace = NoColorSpace;
+  return t;
+};
+
+/** Procedural 32x32 blocky new moon texture matching the additive sky pass. */
+const createNewMoonTexture = (): Texture => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "#000000";
+  g.fillRect(0, 0, 32, 32);
+  g.fillStyle = "#0A101C";
+  g.fillRect(11, 11, 10, 10);
+  g.strokeStyle = "#121C30";
+  g.lineWidth = 1;
+  g.strokeRect(11.5, 11.5, 9, 9);
+  const t = new CanvasTexture(canvas);
   t.magFilter = NearestFilter;
   t.minFilter = NearestFilter;
   t.generateMipmaps = false;
@@ -153,9 +172,50 @@ const celestialPivot = (child: Object3D): { outer: Object3D; inner: Object3D } =
   return { outer, inner };
 };
 
+/** Deterministic integer hash returning [0, 1). */
+const hash2 = (x: number, y: number, seed: number): number => {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+
+/** Tileable periodic value noise over a 256-cell domain. */
+const periodicNoise = (x: number, y: number, period: number, seed: number): number => {
+  const cell = 256 / period;
+  const fx = x / cell;
+  const fy = y / cell;
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sy = ty * ty * (3 - 2 * ty);
+  const ix0 = ((x0 % period) + period) % period;
+  const ix1 = (ix0 + 1) % period;
+  const iy0 = ((y0 % period) + period) % period;
+  const iy1 = (iy0 + 1) % period;
+  const n00 = hash2(ix0, iy0, seed);
+  const n10 = hash2(ix1, iy0, seed);
+  const n01 = hash2(ix0, iy1, seed);
+  const n11 = hash2(ix1, iy1, seed);
+  return (n00 * (1 - sx) + n10 * sx) * (1 - sy) + (n01 * (1 - sx) + n11 * sx) * sy;
+};
+
+/** Tileable 256x256 procedural cloud mask (1 = cloud, 0 = clear). */
+const generateCloudMask = (): Uint8Array => {
+  const mask = new Uint8Array(256 * 256);
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const n = 0.55 * periodicNoise(x, y, 8, 101) + 0.3 * periodicNoise(x, y, 16, 202) + 0.15 * periodicNoise(x, y, 32, 303);
+      if (n >= 0.57) mask[y * 256 + x] = 1;
+    }
+  }
+  return mask;
+};
+
 /** The Minecraft sky (SkyRenderer + CloudRenderer), drawn by its own camera at the origin, in block units. */
 export const createSky = async () => {
-  const [sun, clouds, ...moons] = await Promise.all([sunUrl, cloudsUrl, ...MOON_PHASES].map(rawTexture));
+  const [sun, ...moons] = await Promise.all([rawTexture(sunUrl), ...MOON_PHASES.map((url) => (url ? rawTexture(url) : Promise.resolve(createNewMoonTexture())))]);
   const scene = new Scene();
   const camera = new PerspectiveCamera(70, 1, 0.05, 1000);
 
@@ -217,13 +277,9 @@ export const createSky = async () => {
     o.traverse((c) => (c.renderOrder = order));
   }
 
-  // Fancy clouds from clouds.png: one 12x12x4 cell per white pixel, wrapping every 256 cells.
-  const cloudCanvas = document.createElement("canvas");
-  cloudCanvas.width = cloudCanvas.height = 256;
-  const cg = cloudCanvas.getContext("2d", { willReadFrequently: true })!;
-  cg.drawImage(clouds.image as CanvasImageSource, 0, 0);
-  const cloudPixels = cg.getImageData(0, 0, 256, 256).data;
-  const isCloud = (x: number, z: number) => cloudPixels[((((z % 256) + 256) % 256) * 256 + (((x % 256) + 256) % 256)) * 4 + 3] > 10 && cloudPixels[((((z % 256) + 256) % 256) * 256 + (((x % 256) + 256) % 256)) * 4] > 127;
+  // Procedural fancy clouds: one 12x12x4 cell per cloud bit, wrapping every 256 cells.
+  const cloudMask = generateCloudMask();
+  const isCloud = (x: number, z: number) => cloudMask[(((z % 256) + 256) % 256) * 256 + (((x % 256) + 256) % 256)] === 1;
   const cloudMat = new ShaderMaterial({
     uniforms: { color: { value: [1, 1, 1, 0.8] }, fogEnd: { value: CLOUD_RADIUS * CLOUD_CELL } },
     vertexShader: `attribute float shade; varying float vShade; varying vec3 vPos;
@@ -336,7 +392,7 @@ export const createSky = async () => {
         (m.material as ShaderMaterial | undefined)?.dispose?.();
       });
       cloudDepthMat.dispose();
-      [sun, clouds, ...moons].forEach((t) => t.dispose());
+      [sun, ...moons].forEach((t) => t.dispose());
     },
   };
 };
