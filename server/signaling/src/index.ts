@@ -4,6 +4,7 @@ import {
   allowWithin,
   INVITE_TTL_MS,
   isId,
+  loginCheck,
   MAX_INVITES_PER_MINUTE,
   MAX_LAUNCHER_BODY_BYTES,
   MAX_MEMBERS,
@@ -33,9 +34,11 @@ interface Env {
   /** Cloudflare Realtime TURN key (wrangler secrets). Without them /launcher/turn answers 404 and clients use STUN only. */
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
-  /** Origin of server/mojang-proxy (a host Mojang does not block) and its shared key (wrangler secret). Without them logins are not verified. */
+  /** Origin of server/mojang-proxy (a host Mojang does not block) and its shared key (wrangler secret). Without them logins are refused unless ALLOW_UNVERIFIED_LOGINS is "1". */
   VERIFY_URL?: string;
   VERIFY_KEY?: string;
+  /** "1" lets logins through unverified (local development only). Without it and without the proxy, logins are refused. */
+  ALLOW_UNVERIFIED_LOGINS?: string;
 }
 
 const tooMany = () => new Response("Too many requests", { status: 429 });
@@ -313,7 +316,7 @@ export class LauncherPresence extends DurableObject<Env> {
       const serverId = crypto.randomUUID().replaceAll("-", "");
       await this.ctx.storage.put(`n:${serverId}`, Date.now() + CHALLENGE_TTL_MS);
       // `verify` tells the launcher to join the challenge at the session server; without a verifier that call is pointless.
-      return json({ serverId, verify: !!(this.env.VERIFY_URL && this.env.VERIFY_KEY) });
+      return json({ serverId, verify: loginCheck(this.env) === "verify" });
     }
     if (path === "/launcher/login") return this.login(body);
     if (path === "/launcher/sync") return this.sync(body);
@@ -374,12 +377,14 @@ export class LauncherPresence extends DurableObject<Env> {
   private async login(raw: unknown): Promise<Response> {
     const body = parseLoginBody(raw);
     if (!body) return json({ error: "Bad request" }, 400);
+    const check = loginCheck(this.env);
+    if (check === "refuse") return json({ error: "This server has no login verification set up" }, 503);
     const key = `n:${body.serverId}`;
     const expires = await this.ctx.storage.get<number>(key);
     await this.ctx.storage.delete(key); // one use only
     if (expires === undefined || expires < Date.now()) return json({ error: "Challenge expired" }, 401);
 
-    if (this.env.VERIFY_URL && this.env.VERIFY_KEY) {
+    if (check === "verify") {
       // The launcher joined our challenge as this profile at the session server; the proxy asks Mojang (which
       // refuses Cloudflare's addresses) whether that happened.
       const query = new URLSearchParams({ username: body.name, serverId: body.serverId });
@@ -395,9 +400,8 @@ export class LauncherPresence extends DurableObject<Env> {
         return json({ error: "Not verified" }, 401);
       }
     } else {
-      // shortcut: without VERIFY_URL the profile is not checked. A profile that synced a moment ago cannot be
+      // shortcut: with ALLOW_UNVERIFIED_LOGINS=1 the profile is not checked (local development only). A profile that synced a moment ago cannot be
       // signed in again, so nobody takes over an online account, but an offline one can be claimed first.
-      // Deploy server/mojang-proxy and set VERIFY_URL / VERIFY_KEY to close that.
       const lastSeen = await this.ctx.storage.get<number>(`o:${body.uuid}`);
       if (lastSeen !== undefined && lastSeen - ONLINE_TTL_MS > Date.now() - LOGIN_LOCK_MS) {
         return json({ error: "This profile is signed in already; try again in a few minutes" }, 409);

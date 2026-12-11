@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckSquare, Power, PowerOff, Trash2, X } from "lucide-react";
+import { CheckSquare, Power, PowerOff, RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tip } from "@/components/ui/tooltip";
@@ -66,7 +66,11 @@ interface SelectionBarProps {
   /** Omitted for lists whose entries cannot be switched off. */
   onEnable?: () => void;
   onDisable?: () => void;
+  /** Only for lists whose entries can be checked for newer versions. */
+  onCheckUpdates?: () => void | Promise<void>;
   onDelete: () => void | Promise<void>;
+  /** Why deleting is off right now (shown as a hint); omitted when deleting is allowed. */
+  deleteLockedHint?: string;
 }
 
 /** Actions for the ticked rows, pinned to the bottom of the page. */
@@ -78,12 +82,15 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
   onCancel,
   onEnable,
   onDisable,
+  onCheckUpdates,
   onDelete,
+  deleteLockedHint,
 }) => {
   const { t } = useI18n();
   const setPresence = useContext(SelectionPresence);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [checking, setChecking] = useState(false);
   // Leaving select mode clears the ticks at once; the bar keeps showing the last numbers while it slides out.
   const last = useRef({ count, total });
   if (open) last.current = { count, total };
@@ -94,6 +101,15 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
     setPresence(open);
     return () => setPresence(false);
   }, [open, setPresence]);
+
+  const runCheck = async () => {
+    setChecking(true);
+    try {
+      await onCheckUpdates?.();
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const runDelete = async () => {
     setDeleting(true);
@@ -143,10 +159,18 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
                   {t.selection.disable}
                 </Button>
               )}
-              <Button variant="outline" size="sm" disabled={none} onClick={() => setConfirming(true)} className="h-8 border-red-500/30 bg-red-500/10 text-xs text-red-300 hover:bg-red-500/20">
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                {t.selection.delete}
-              </Button>
+              {onCheckUpdates && (
+                <Button variant="outline" size="sm" disabled={none || checking} onClick={() => void runCheck()} className="h-8 border-white/10 bg-white/5 text-xs hover:bg-white/10">
+                  <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
+                  {checking ? t.selection.updatesChecking : t.selection.checkUpdates}
+                </Button>
+              )}
+              <span title={deleteLockedHint}>
+                <Button variant="outline" size="sm" disabled={none || !!deleteLockedHint} onClick={() => setConfirming(true)} className="h-8 border-red-500/30 bg-red-500/10 text-xs text-red-300 hover:bg-red-500/20">
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {t.selection.delete}
+                </Button>
+              </span>
               <Tip label={t.common.cancel}>
                 <Button variant="ghost" size="sm" onClick={onCancel} aria-label={t.common.cancel} className="h-8 text-slate-400 hover:text-white">
                   <X className="h-3.5 w-3.5" />

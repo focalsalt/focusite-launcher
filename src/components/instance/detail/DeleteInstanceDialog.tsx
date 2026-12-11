@@ -66,7 +66,6 @@ export const DeleteInstanceDialog: React.FC<DeleteInstanceDialogProps> = ({
             </span>{" "}
             {t.inst.deleteBody2}
           </p>
-          <p className="text-slate-400">{t.inst.casNotAffected}</p>
           {isLinked && <p className="text-warning-300">{t.inst.deleteLinked}</p>}
         </div>
         <div className="flex justify-end gap-2 pt-3">

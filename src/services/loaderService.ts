@@ -1,8 +1,7 @@
 //! Loader version service fetching live metadata from official endpoints via Tauri IPC or direct fetch fallback.
 
-import { invoke } from "@tauri-apps/api/core";
 import { LoaderType } from "@/types/navigation";
-import { isTauri } from "@/lib/tauri";
+import { transport } from "./transport";
 
 export interface LoaderVersionOption {
   version: string;
@@ -30,21 +29,19 @@ export const loaderService = {
       return cache[cacheKey];
     }
 
-    if (isTauri()) {
-      try {
-        const versions = await invoke<LoaderVersionOption[]>("get_loader_versions", {
-          loader,
-          mcVersion,
-          mirror,
-        });
-        cache[cacheKey] = versions;
-        return versions;
-      } catch (err) {
-        console.warn("Tauri get_loader_versions IPC failed, falling back to direct fetch:", err);
-      }
+    try {
+      const versions = await transport.call<LoaderVersionOption[]>("get_loader_versions", {
+        loader,
+        mcVersion,
+        mirror,
+      });
+      cache[cacheKey] = versions;
+      return versions;
+    } catch (err) {
+      console.warn("get_loader_versions failed, falling back to direct fetch:", err);
     }
 
-    // Direct browser fetch fallback
+    // Direct browser fetch fallback (also what a plain browser runs: it has no backend command)
     try {
       let versions: LoaderVersionOption[] = [];
       if (loader === "Fabric") {

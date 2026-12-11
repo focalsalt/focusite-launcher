@@ -3,7 +3,6 @@
 use super::ui_language::tr;
 use std::path::PathBuf;
 use std::time::Duration;
-use focusite_cas::CasManager;
 use focusite_download::chunked::DownloadTask;
 use focusite_download::mirror::{MirrorManager, MirrorProvider};
 use focusite_download::Downloader;
@@ -270,10 +269,6 @@ pub async fn workshop_execute_install_plan(
         return Err("E_TARGET_FOLDER_OUTSIDE".into());
     }
 
-    let app_data = super::get_app_data_dir();
-    let cas_dir = app_data.join("cas");
-    let cas = CasManager::new(&cas_dir);
-
     let mirror_enabled = super::settings::is_bmclapi_mirror_enabled();
     let provider = if mirror_enabled {
         MirrorProvider::Bmclapi
@@ -298,14 +293,6 @@ pub async fn workshop_execute_install_plan(
         let safe_filename = sanitize_safe_package_filename(&item.filename)?;
         validate_download_url(&item.download_url)?;
 
-        let dest_file = target_dir.join(&safe_filename);
-
-        // Check CAS
-        if !item.sha1.is_empty() && cas.exists(&item.sha1) {
-            let _ = cas.link_to_instance(&item.sha1, &dest_file);
-            continue;
-        }
-
         let temp_download = temp_cache_dir.join(&safe_filename);
         let rewritten_url = MirrorManager::rewrite_url(&item.download_url, provider);
 
@@ -328,7 +315,7 @@ pub async fn workshop_execute_install_plan(
         }
     }
 
-    // Move downloaded files to target dir and register to CAS
+    // Move the downloaded (and already SHA-1 checked) files into the target folder.
     let mut installed_count = 0;
     for item in items_to_download {
         let safe_filename = match sanitize_safe_package_filename(&item.filename) {
@@ -339,25 +326,20 @@ pub async fn workshop_execute_install_plan(
         let dest_file = target_dir.join(&safe_filename);
 
         if temp_download.is_file() {
-            let sha1_opt = if item.sha1.is_empty() {
-                None
-            } else {
-                Some(item.sha1.as_str())
-            };
-            let placed = if let Ok(hash) = cas.store_file(&temp_download, sha1_opt) {
-                cas.link_to_instance(&hash, &dest_file).is_ok()
-            } else {
+            // The temp folder may be on another drive, where `rename` fails; then copy and delete.
+            // An old file there may be hard-linked into a copied instance, so it is replaced, never written in place.
+            let placed = std::fs::rename(&temp_download, &dest_file).is_ok() || {
+                let _ = std::fs::remove_file(&dest_file);
                 std::fs::copy(&temp_download, &dest_file).is_ok()
             };
             if placed {
-                let _ = std::fs::remove_file(&temp_download);
                 installed_count += 1;
             } else {
                 let _ = std::fs::remove_dir_all(&temp_cache_dir);
                 return Err(format!("E_MOD_PLACE_FAILED: {}", safe_filename));
             }
         } else if dest_file.is_file() {
-            // Already placed or linked via CAS
+            // Already in place.
             installed_count += 1;
         }
     }
@@ -424,6 +406,85 @@ pub async fn instance_plan_stack_migration(
     )
     .await
     .map_err(super::ctx("E_COMPATIBILITY_FAILED"))
+}
+
+/// Mod updates for the named files, for the instance's own Minecraft version and loader.
+async fn find_mod_updates(
+    instance_id: &str,
+    filenames: &[String],
+) -> Result<(PathBuf, Vec<focusite_modpacks::stack_migration::MigrationUpdateItem>), String> {
+    let inst_dir = instance_root(instance_id)?;
+    let cfg = read_instance_config(&inst_dir).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
+    let mods_dir = inst_dir.join("minecraft").join("mods");
+    for name in filenames {
+        sanitize_safe_package_filename(name.strip_suffix(".disabled").unwrap_or(name))?;
+    }
+    if cfg.loader.eq_ignore_ascii_case("custom") || cfg.loader.eq_ignore_ascii_case("vanilla") {
+        return Ok((mods_dir, Vec::new()));
+    }
+    let client = super::http().clone();
+    let updates = focusite_modpacks::stack_migration::check_mod_updates(&client, &mods_dir, filenames, &cfg.version, &cfg.loader)
+        .await
+        .map_err(super::ctx("E_UPDATE_CHECK_FAILED"))?;
+    Ok((mods_dir, updates))
+}
+
+#[tauri::command]
+pub async fn instance_check_mod_updates(
+    instance_id: String,
+    filenames: Vec<String>,
+) -> Result<Vec<focusite_modpacks::stack_migration::MigrationUpdateItem>, String> {
+    validate_safe_id(&instance_id)?;
+    Ok(find_mod_updates(&instance_id, &filenames).await?.1)
+}
+
+/// Replaces the named mods with their newer files. The updates are worked out again here, so the
+/// caller cannot choose what gets downloaded. Returns how many mods were replaced.
+#[tauri::command]
+pub async fn instance_apply_mod_updates(instance_id: String, filenames: Vec<String>) -> Result<usize, String> {
+    validate_safe_id(&instance_id)?;
+    let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("mod-update"))?;
+    let (mods_dir, updates) = find_mod_updates(&instance_id, &filenames).await?;
+    if updates.is_empty() {
+        return Ok(0);
+    }
+
+    let stage = std::env::temp_dir().join(format!("fc_modupd_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&stage).map_err(super::ctx("E_TEMP_FOLDER_CREATE_FAILED"))?;
+    let downloader = Downloader::default();
+    let mut staged = Vec::new();
+    for up in &updates {
+        let new_name = sanitize_safe_package_filename(&up.new_filename)?;
+        validate_download_url(&up.download_url)?;
+        let dest = stage.join(&new_name);
+        if let Err(e) = downloader.download_file(&up.download_url, &dest, Some(&up.sha1), None, &up.mod_name).await {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(format!("E_MIGRATION_DOWNLOAD_FAILED: {}: {}", up.mod_name, e));
+        }
+        // A switched-off mod stays switched off.
+        let disabled = up.original_filename.ends_with(".disabled");
+        staged.push((up.original_filename.clone(), if disabled { format!("{new_name}.disabled") } else { new_name }, dest));
+    }
+
+    let mut replaced = 0;
+    let mut first_err = None;
+    for (old, new, from) in staged {
+        let result = std::fs::copy(&from, mods_dir.join(&new)).and_then(|_| {
+            if old != new {
+                std::fs::remove_file(mods_dir.join(&old))
+            } else {
+                Ok(())
+            }
+        });
+        match result {
+            Ok(()) => replaced += 1,
+            Err(e) => {
+                first_err.get_or_insert(format!("E_MOD_UPDATE_FAILED: {new}: {e}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&stage);
+    first_err.map_or(Ok(replaced), Err)
 }
 
 /// A custom loader has no Modrinth metadata, so mods are left exactly as they are.

@@ -3,7 +3,6 @@
 use super::ui_language::tr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use focusite_cas::CasManager;
 use focusite_core::java::{
     fetch_mojang_runtime_download_list, get_mojang_component_name, get_recommended_java_version,
     resolve_or_locate_java,
@@ -42,8 +41,7 @@ fn is_forge_family(cfg: &InstanceDiskConfig) -> bool {
 
 /// Runs the official Forge/NeoForge installer headlessly so it writes `versions/<id>/<id>.json` and its libraries.
 async fn run_forge_installer(
-    app: &AppHandle,
-    instance_id: &str,
+    sink: &dyn ProgressSink,
     cfg: &InstanceDiskConfig,
     app_data: &Path,
     java: &Path,
@@ -54,7 +52,7 @@ async fn run_forge_installer(
     let url = focusite_core::installer::forge_installer_url(&cfg.loader, &cfg.version, ldr_ver)
         .map_err(|e| e.to_string())?;
     let installer = app_data.join("installers").join(format!("{}-installer.jar", profile_id));
-    emit_progress(app, instance_id, "loader", &tr!("正在下載 {} 安裝程式...", "Downloading the {} installer...", cfg.loader), 0, 0, 0);
+    sink.report("loader", &tr!("正在下載 {} 安裝程式...", "Downloading the {} installer...", cfg.loader), 0, 0, 0);
     downloader
         .download_file(&url, &installer, None, None, &format!("installer-{}", profile_id))
         .await
@@ -69,14 +67,8 @@ async fn run_forge_installer(
 
     // java.exe (not javaw.exe) so the installer's output is captured.
     let java = java.with_file_name(if cfg!(windows) { "java.exe" } else { "java" });
-    let flag = if cfg.loader.eq_ignore_ascii_case("neoforge") { "--install-client" } else { "--installClient" };
-    let args = vec![
-        "-jar".to_string(),
-        installer.to_string_lossy().to_string(),
-        flag.to_string(),
-        app_data.to_string_lossy().to_string(),
-    ];
-    emit_progress(app, instance_id, "loader", &tr!("正在執行 {} 安裝程式...", "Running the {} installer...", cfg.loader), 0, 0, 0);
+    let args = forge_installer_args(&cfg.loader, &installer, app_data);
+    sink.report("loader", &tr!("正在執行 {} 安裝程式...", "Running the {} installer...", cfg.loader), 0, 0, 0);
     let mut child = focusite_core::process::ProcessLauncher::spawn_direct_with_env(&java, app_data, &args, None)
         .map_err(|e| format!("E_LOADER_INSTALL_FAILED: {} {}", cfg.loader, e))?;
     let pid = child.id();
@@ -97,7 +89,7 @@ async fn run_forge_installer(
     let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     let run = async {
         while let Some(line) = rx.recv().await {
-            emit_progress(app, instance_id, "loader", &line, 0, 0, 0);
+            sink.report("loader", &line, 0, 0, 0);
             if tail.len() >= 20 {
                 tail.pop_front();
             }
@@ -129,39 +121,99 @@ pub struct InstanceProvisionProgressPayload {
     pub speed_bytes_per_sec: u64,
 }
 
-fn emit_progress(
-    app: &AppHandle,
-    instance_id: &str,
-    step: &str,
-    message: &str,
-    current: u64,
-    total: u64,
-    speed: u64,
-) {
-    let percentage = if total > 0 {
+/// Where a provisioning run reports its progress; the run itself does not know who listens.
+pub trait ProgressSink: Send + Sync {
+    fn report(&self, step: &str, message: &str, current: u64, total: u64, speed: u64);
+}
+
+/// Percentage shown by the install dialog; 0 while the total is unknown.
+fn progress_percentage(current: u64, total: u64) -> f32 {
+    if total > 0 {
         ((current as f64 / total as f64) * 100.0) as f32
     } else {
         0.0
-    };
-    let _ = app.emit(
-        "instance-install-progress",
-        InstanceProvisionProgressPayload {
-            instance_id: instance_id.to_string(),
-            step: step.to_string(),
-            message: message.to_string(),
-            current,
-            total,
-            percentage,
-            speed_bytes_per_sec: speed,
-        },
-    );
+    }
+}
+
+/// Sends the reports of one instance to the UI as `instance-install-progress` events.
+pub struct TauriSink {
+    app: AppHandle,
+    instance_id: String,
+}
+
+impl TauriSink {
+    pub fn new(app: &AppHandle, instance_id: &str) -> Self {
+        Self { app: app.clone(), instance_id: instance_id.to_string() }
+    }
+}
+
+impl ProgressSink for TauriSink {
+    fn report(&self, step: &str, message: &str, current: u64, total: u64, speed: u64) {
+        let _ = self.app.emit(
+            "instance-install-progress",
+            InstanceProvisionProgressPayload {
+                instance_id: self.instance_id.clone(),
+                step: step.to_string(),
+                message: message.to_string(),
+                current,
+                total,
+                percentage: progress_percentage(current, total),
+                speed_bytes_per_sec: speed,
+            },
+        );
+    }
+}
+
+/// Arguments that run the official Forge/NeoForge installer headlessly into `app_data`.
+fn forge_installer_args(loader: &str, installer: &Path, app_data: &Path) -> Vec<String> {
+    let flag = if loader.eq_ignore_ascii_case("neoforge") { "--install-client" } else { "--installClient" };
+    vec![
+        "-jar".to_string(),
+        installer.to_string_lossy().to_string(),
+        flag.to_string(),
+        app_data.to_string_lossy().to_string(),
+    ]
+}
+
+/// Platform key of Mojang's Java runtime list; `None` when Mojang publishes none for this platform.
+fn runtime_os(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("windows", "x86") => Some("windows-x86"),
+        ("windows", "arm64") => Some("windows-arm64"),
+        ("windows", _) => Some("windows-x64"),
+        ("osx", "arm64") => Some("mac-os-arm64"),
+        ("osx", _) => Some("mac-os"),
+        ("linux", "x86") => Some("linux-i386"),
+        ("linux", _) => Some("linux"),
+        _ => None,
+    }
+}
+
+/// Key of the natives classifier in a library's `downloads.classifiers` for this platform.
+fn native_classifier_key(os: &str, arch: &str) -> &'static str {
+    if os == "windows" {
+        if arch == "x86" {
+            "natives-windows-32"
+        } else if arch == "arm64" {
+            "natives-windows-arm64"
+        } else {
+            "natives-windows"
+        }
+    } else if os == "osx" {
+        if arch == "arm64" {
+            "natives-macos-arm64"
+        } else {
+            "natives-macos"
+        }
+    } else {
+        "natives-linux"
+    }
 }
 
 /// Downloads tasks in chunks so the UI receives real progress between chunks.
 async fn download_with_progress(
     downloader: &Downloader,
-    app: &AppHandle,
-    instance_id: &str,
+    sink: &dyn ProgressSink,
     step: &str,
     label: &str,
     tasks: Vec<DownloadTask>,
@@ -171,7 +223,7 @@ async fn download_with_progress(
     let started = std::time::Instant::now();
     let mut done: u64 = 0;
     let mut bytes: u64 = 0;
-    emit_progress(app, instance_id, step, &format!("{} (0/{})", label, total), 0, total, 0);
+    sink.report(step, &format!("{} (0/{})", label, total), 0, total, 0);
 
     let mut iter = tasks.into_iter().peekable();
     while iter.peek().is_some() {
@@ -182,10 +234,7 @@ async fn download_with_progress(
         done += n;
         bytes += chunk_bytes;
         let secs = started.elapsed().as_secs_f64().max(0.001);
-        emit_progress(
-            app,
-            instance_id,
-            step,
+        sink.report(step,
             &format!("{} ({}/{})", label, done, total),
             done,
             total,
@@ -203,7 +252,7 @@ async fn download_with_progress(
 /// 5. Asset index and objects
 /// 6. Mojang Java Runtime provisioning if not present
 pub async fn ensure_instance_provisioned(
-    app: &AppHandle,
+    sink: &dyn ProgressSink,
     instance_id: &str,
     instance_config: &InstanceDiskConfig,
     // The caller already holds the instance; taking it here would make a launch refuse itself.
@@ -213,10 +262,7 @@ pub async fn ensure_instance_provisioned(
     let versions_dir = app_data.join("versions");
     let libraries_dir = app_data.join("libraries");
     let assets_dir = app_data.join("assets");
-    let cas_dir = app_data.join("cas");
     let runtime_dir = app_data.join("runtime");
-
-    let cas = CasManager::new(&cas_dir);
 
     let mirror_enabled = super::settings::is_bmclapi_mirror_enabled();
     let provider = if mirror_enabled {
@@ -236,7 +282,7 @@ pub async fn ensure_instance_provisioned(
     // ==========================================
     // 1. Version JSON Manifest
     // ==========================================
-    emit_progress(app, instance_id, "manifest", &tr!("正在解析遊戲版本設定資訊...", "Reading the game version settings..."), 0, 1, 0);
+    sink.report("manifest", &tr!("正在解析遊戲版本設定資訊...", "Reading the game version settings..."), 0, 1, 0);
 
     let version_id = &instance_config.version;
     let version_folder = versions_dir.join(version_id);
@@ -286,10 +332,7 @@ pub async fn ensure_instance_provisioned(
         if let Some(ref ldr_ver) = instance_config.loader_version {
             let loader_str = &instance_config.loader;
             if loader_str.eq_ignore_ascii_case("fabric") || loader_str.eq_ignore_ascii_case("quilt") {
-                emit_progress(
-                    app,
-                    instance_id,
-                    "manifest",
+                sink.report("manifest",
                     &tr!("正在安裝 {} 模組載入器設定檔...", "Installing the {} loader profile...", loader_str),
                     0,
                     1,
@@ -330,44 +373,26 @@ pub async fn ensure_instance_provisioned(
     if !client_jar_path.is_file() {
         if let Some(ref downloads) = manifest.downloads {
             let client_dl = &downloads.client;
-            emit_progress(
-                app,
-                instance_id,
-                "client_jar",
+            sink.report("client_jar",
                 &tr!("正在下載 Minecraft 客戶端核心 (自動 HTTP Range 分塊)...", "Downloading the Minecraft client..."),
                 0,
                 client_dl.size,
                 0,
             );
 
-            // Check CAS
-            let in_cas = cas.exists(&client_dl.sha1);
-            if in_cas {
-                cas.link_to_instance(&client_dl.sha1, &client_jar_path)
-                    .map_err(super::ctx("E_CACHE_FAILED"))?;
-            } else {
-                let temp_jar = std::env::temp_dir().join(format!("fc_client_{}_{}.jar", version_id, instance_id));
-                let target_url = MirrorManager::rewrite_url(&client_dl.url, provider);
-
-                downloader
-                    .download_file(
-                        &target_url,
-                        &temp_jar,
-                        Some(&client_dl.sha1),
-                        None,
-                        &format!("client-{}", version_id),
-                    )
-                    .await
-                    .map_err(super::ctx("E_CLIENT_DOWNLOAD_FAILED"))?;
-
-                cas.store_file(&temp_jar, Some(&client_dl.sha1))
-                    .map_err(super::ctx("E_CACHE_FAILED"))?;
-
-                cas.link_to_instance(&client_dl.sha1, &client_jar_path)
-                    .map_err(super::ctx("E_CACHE_FAILED"))?;
-
-                let _ = tokio::fs::remove_file(&temp_jar).await;
-            }
+            // The jar is shared by every instance of this version through `versions\`, so it needs no CAS.
+            // `download_file` verifies the SHA-1 on a temp file next to the target, then renames it into place.
+            let target_url = MirrorManager::rewrite_url(&client_dl.url, provider);
+            downloader
+                .download_file(
+                    &target_url,
+                    &client_jar_path,
+                    Some(&client_dl.sha1),
+                    None,
+                    &format!("client-{}", version_id),
+                )
+                .await
+                .map_err(super::ctx("E_CLIENT_DOWNLOAD_FAILED"))?;
         }
     }
 
@@ -382,8 +407,8 @@ pub async fn ensure_instance_provisioned(
                     .as_ref()
                     .map(|j| j.major_version)
                     .unwrap_or_else(|| get_recommended_java_version(version_id));
-                let java = ensure_java(app, instance_id, vanilla_major, instance_config.java_path.as_deref(), &downloader, provider, &runtime_dir).await?;
-                run_forge_installer(app, instance_id, instance_config, &app_data, &java, &downloader, &pid).await?;
+                let java = ensure_java(sink, vanilla_major, instance_config.java_path.as_deref(), &downloader, provider, &runtime_dir).await?;
+                run_forge_installer(sink, instance_config, &app_data, &java, &downloader, &pid).await?;
                 early_java = Some(java);
             }
             let content = std::fs::read_to_string(&profile_path)
@@ -441,23 +466,7 @@ pub async fn ensure_instance_provisioned(
 
             // Check classifier natives
             if let Some(ref classifiers) = downloads.classifiers {
-                let native_key = if os_name == "windows" {
-                    if os_arch == "x86" {
-                        "natives-windows-32"
-                    } else if os_arch == "arm64" {
-                        "natives-windows-arm64"
-                    } else {
-                        "natives-windows"
-                    }
-                } else if os_name == "osx" {
-                    if os_arch == "arm64" {
-                        "natives-macos-arm64"
-                    } else {
-                        "natives-macos"
-                    }
-                } else {
-                    "natives-linux"
-                };
+                let native_key = native_classifier_key(os_name, os_arch);
 
                 if let Some(native_art) = classifiers.get(native_key) {
                     let rel_path = native_art
@@ -483,17 +492,14 @@ pub async fn ensure_instance_provisioned(
 
     if !lib_tasks.is_empty() {
         let total_libs = lib_tasks.len() as u64;
-        emit_progress(
-            app,
-            instance_id,
-            "libraries",
+        sink.report("libraries",
             &tr!("正在下載核心依賴庫 (共 {} 個項目)...", "Downloading libraries ({} items)...", total_libs),
             0,
             total_libs,
             0,
         );
 
-        download_with_progress(&downloader, app, instance_id, "libraries", &tr!("正在下載核心依賴庫", "Downloading libraries"), lib_tasks)
+        download_with_progress(&downloader, sink, "libraries", &tr!("正在下載核心依賴庫", "Downloading libraries"), lib_tasks)
             .await
             .map_err(super::ctx("E_LIBRARIES_DOWNLOAD_FAILED"))?;
     }
@@ -521,10 +527,7 @@ pub async fn ensure_instance_provisioned(
 
         let index_file_path = index_dir.join(format!("{}.json", index_ref.id));
         if !index_file_path.is_file() {
-            emit_progress(
-                app,
-                instance_id,
-                "assets",
+            sink.report("assets",
                 &tr!("正在取得遊戲資源索引 (Asset Index)...", "Fetching the asset index..."),
                 0,
                 1,
@@ -579,17 +582,14 @@ pub async fn ensure_instance_provisioned(
 
         if !asset_tasks.is_empty() {
             let total_assets = asset_tasks.len() as u64;
-            emit_progress(
-                app,
-                instance_id,
-                "assets",
+            sink.report("assets",
                 &tr!("正在下載遊戲聲音與貼圖資源 (共 {} 個檔案)...", "Downloading sounds and textures ({} files)...", total_assets),
                 0,
                 total_assets,
                 0,
             );
 
-            download_with_progress(&downloader, app, instance_id, "assets", &tr!("正在下載遊戲資源檔案", "Downloading game assets"), asset_tasks)
+            download_with_progress(&downloader, sink, "assets", &tr!("正在下載遊戲資源檔案", "Downloading game assets"), asset_tasks)
                 .await
                 .map_err(super::ctx("E_ASSETS_DOWNLOAD_FAILED"))?;
         }
@@ -607,12 +607,12 @@ pub async fn ensure_instance_provisioned(
     let resolved_java = match early_java {
         Some(p) => p,
         None => {
-            ensure_java(app, instance_id, required_major, instance_config.java_path.as_deref(), &downloader, provider, &runtime_dir)
+            ensure_java(sink, required_major, instance_config.java_path.as_deref(), &downloader, provider, &runtime_dir)
                 .await?
         }
     };
 
-    emit_progress(app, instance_id, "done", &tr!("所有依賴資源已全數就緒！", "Everything is ready!"), 100, 100, 0);
+    sink.report("done", &tr!("所有依賴資源已全數就緒！", "Everything is ready!"), 100, 100, 0);
     info!("Instance {} provisioning succeeded. Java at {:?}", instance_id, resolved_java);
 
     Ok(resolved_java)
@@ -620,8 +620,7 @@ pub async fn ensure_instance_provisioned(
 
 /// Resolves a usable Java, downloading the official Mojang runtime when none is installed.
 async fn ensure_java(
-    app: &AppHandle,
-    instance_id: &str,
+    sink: &dyn ProgressSink,
     required_major: u32,
     custom: Option<&str>,
     downloader: &Downloader,
@@ -635,26 +634,15 @@ async fn ensure_java(
         Err(_) => {
             // Need to download official Mojang JRE
             let component = get_mojang_component_name(required_major);
-            emit_progress(
-                app,
-                instance_id,
-                "java",
+            sink.report("java",
                 &tr!("正在下載 Mojang 官方 Java {} 執行階段環境 ({})...", "Downloading Mojang's Java {} runtime ({})...", required_major, component),
                 0,
                 100,
                 0,
             );
 
-            let runtime_os = match (os_name, os_arch) {
-                ("windows", "x86") => "windows-x86",
-                ("windows", "arm64") => "windows-arm64",
-                ("windows", _) => "windows-x64",
-                ("osx", "arm64") => "mac-os-arm64",
-                ("osx", _) => "mac-os",
-                ("linux", "x86") => "linux-i386",
-                ("linux", _) => "linux",
-                _ => return Err(format!("E_JAVA_UNSUPPORTED_PLATFORM: {} {}", os_name, os_arch)),
-            };
+            let runtime_os = runtime_os(os_name, os_arch)
+                .ok_or_else(|| format!("E_JAVA_UNSUPPORTED_PLATFORM: {} {}", os_name, os_arch))?;
 
             let jre_items = fetch_mojang_runtime_download_list(component, runtime_os)
                 .await
@@ -678,7 +666,7 @@ async fn ensure_java(
             }
 
             if !jre_tasks.is_empty() {
-                download_with_progress(downloader, app, instance_id, "java", &tr!("正在下載 Mojang JRE", "Downloading the Mojang JRE"), jre_tasks)
+                download_with_progress(downloader, sink, "java", &tr!("正在下載 Mojang JRE", "Downloading the Mojang JRE"), jre_tasks)
                     .await
                     .map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?;
             }
@@ -733,6 +721,96 @@ mod tests {
         assert_eq!(id("1.21.4", "Fabric", Some("0.16.9")).as_deref(), Some("1.21.4-fabric-0.16.9"));
         assert_eq!(id("1.21.4", "Vanilla", None), None);
         assert_eq!(id("1.21.4", "Forge", None), None);
+    }
+
+    /// Collects reports as `(step, message, current, total, speed)`.
+    #[derive(Default)]
+    struct RecordingSink(std::sync::Mutex<Vec<(String, String, u64, u64, u64)>>);
+
+    impl ProgressSink for RecordingSink {
+        fn report(&self, step: &str, message: &str, current: u64, total: u64, speed: u64) {
+            self.0.lock().unwrap().push((step.into(), message.into(), current, total, speed));
+        }
+    }
+
+    #[test]
+    fn runtime_os_matches_the_platform_keys_of_mojang_runtime_list() {
+        assert_eq!(runtime_os("windows", "x86"), Some("windows-x86"));
+        assert_eq!(runtime_os("windows", "arm64"), Some("windows-arm64"));
+        assert_eq!(runtime_os("windows", "x64"), Some("windows-x64"));
+        assert_eq!(runtime_os("osx", "arm64"), Some("mac-os-arm64"));
+        assert_eq!(runtime_os("osx", "x64"), Some("mac-os"));
+        assert_eq!(runtime_os("linux", "x86"), Some("linux-i386"));
+        assert_eq!(runtime_os("linux", "x64"), Some("linux"));
+        assert_eq!(runtime_os("freebsd", "x64"), None);
+    }
+
+    #[test]
+    fn native_classifier_keys_per_platform() {
+        assert_eq!(native_classifier_key("windows", "x86"), "natives-windows-32");
+        assert_eq!(native_classifier_key("windows", "arm64"), "natives-windows-arm64");
+        assert_eq!(native_classifier_key("windows", "x64"), "natives-windows");
+        assert_eq!(native_classifier_key("osx", "arm64"), "natives-macos-arm64");
+        assert_eq!(native_classifier_key("osx", "x64"), "natives-macos");
+        assert_eq!(native_classifier_key("linux", "x64"), "natives-linux");
+    }
+
+    #[test]
+    fn forge_installer_args_use_the_flag_of_each_loader() {
+        let installer = Path::new("installers/x-installer.jar");
+        let data = Path::new("app-data");
+        let forge = forge_installer_args("Forge", installer, data);
+        assert_eq!(forge[0], "-jar");
+        assert_eq!(forge[1], installer.to_string_lossy());
+        assert_eq!(forge[2], "--installClient");
+        assert_eq!(forge[3], data.to_string_lossy());
+        assert_eq!(forge.len(), 4);
+        assert_eq!(forge_installer_args("NeoForge", installer, data)[2], "--install-client");
+        assert_eq!(forge_installer_args("neoforge", installer, data)[2], "--install-client");
+    }
+
+    #[test]
+    fn percentage_is_zero_while_the_total_is_unknown() {
+        assert_eq!(progress_percentage(5, 0), 0.0);
+        assert_eq!(progress_percentage(0, 4), 0.0);
+        assert_eq!(progress_percentage(1, 4), 25.0);
+        assert_eq!(progress_percentage(100, 100), 100.0);
+    }
+
+    #[test]
+    fn download_with_progress_reports_the_start_even_with_nothing_to_download() {
+        let downloader = Downloader::new_with_provider(MirrorProvider::Official, false, Duration::from_secs(1), Duration::from_secs(1), 1);
+        let sink = RecordingSink::default();
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        rt.block_on(download_with_progress(&downloader, &sink, "libraries", "Label", Vec::new())).unwrap();
+        let reports = sink.0.lock().unwrap();
+        assert_eq!(*reports, vec![("libraries".to_string(), "Label (0/0)".to_string(), 0, 0, 0)]);
+    }
+
+    #[test]
+    fn natives_extraction_keeps_only_libraries_and_skips_meta_inf_and_traversal() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("fc_natives_test_{}", uuid::Uuid::new_v4()));
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let jar = dir.join("natives.jar");
+        {
+            let mut zw = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+            for name in ["META-INF/skip.dll", "windows/x64/lwjgl.dll", "a/../evil.dll", "readme.txt", "libfoo.so", "dir/"] {
+                if name.ends_with('/') {
+                    zw.add_directory(name, zip::write::SimpleFileOptions::default()).unwrap();
+                } else {
+                    zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                    zw.write_all(b"x").unwrap();
+                }
+            }
+            zw.finish().unwrap();
+        }
+        extract_natives_excluding_meta_inf(&jar, &out).unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["libfoo.so", "lwjgl.dll"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

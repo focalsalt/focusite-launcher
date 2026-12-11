@@ -1,4 +1,4 @@
-//! Folder watching for the instance lists (docs/plans/16).
+//! Folder watching for the instance lists (focal-docs/plans/16-instance_files_refresh.md).
 //!
 //! Two kinds of watches, all non-recursive so the game's own writes (regions, logs) cause no traffic:
 //! - the instances folder and each instance's root folder, always on: an instance appearing, vanishing or being

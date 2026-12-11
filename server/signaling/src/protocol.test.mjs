@@ -13,6 +13,7 @@ import {
   isId,
   isJavaName,
   isToken,
+  loginCheck,
   MAX_SYNC_IDS,
   MAX_MESSAGES_PER_WINDOW,
   MESSAGE_WINDOW_MS,
@@ -138,4 +139,13 @@ test("share and rtc messages are validated", () => {
   assert.equal(parseClientMessage(JSON.stringify({ ...rtc, data: "x".repeat(MAX_RTC_DATA + 1) })), null);
   // Only a share may be longer than an ordinary message.
   assert.equal(parseClientMessage(JSON.stringify({ type: "chat", text: "x", pad: "y".repeat(70_000) })), null);
+});
+
+test("logins are refused unless the proxy is set up or unverified logins are allowed explicitly", () => {
+  assert.equal(loginCheck({}), "refuse");
+  assert.equal(loginCheck({ VERIFY_URL: "https://proxy" }), "refuse");
+  assert.equal(loginCheck({ VERIFY_KEY: "k" }), "refuse");
+  assert.equal(loginCheck({ ALLOW_UNVERIFIED_LOGINS: "true" }), "refuse");
+  assert.equal(loginCheck({ ALLOW_UNVERIFIED_LOGINS: "1" }), "unverified");
+  assert.equal(loginCheck({ VERIFY_URL: "https://proxy", VERIFY_KEY: "k", ALLOW_UNVERIFIED_LOGINS: "1" }), "verify");
 });

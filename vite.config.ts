@@ -7,8 +7,13 @@ import { defineConfig } from "vite";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
+  define: {
+    // The Tauri CLI sets TAURI_ENV_PLATFORM for `pnpm build` when run through `tauri build`; a plain `vite build` and
+    // `pnpm dev` keep the browser stand-in.
+    __DESKTOP_ONLY__: JSON.stringify(command === "build" && !!process.env.TAURI_ENV_PLATFORM),
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),

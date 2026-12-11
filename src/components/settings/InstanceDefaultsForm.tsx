@@ -1,14 +1,11 @@
 import React, { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { settingsService, type InstanceDefaults } from "@/services/settingsService";
 import { splitArgs } from "@/lib/launchOptions";
 import { toast } from "@/lib/toast";
 import { toUserMessage } from "@/lib/errorMessage";
 import { useI18n } from "@/i18n";
-
-const FIELD_CLASS = "h-9 border-white/10 bg-black/30 font-mono text-xs";
 
 const RAM_MIN = 1024;
 const RAM_MAX = 16384;
@@ -37,7 +34,7 @@ export const InstanceDefaultsForm: React.FC = () => {
   const field = (key: "jvm") => ({
     id: `${id}-${key}`,
     value: form[key],
-    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value })),
+    onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => setForm((f) => ({ ...f, [key]: e.target.value })),
   });
 
   const label = (key: "jvm", text: string) => (
@@ -66,6 +63,7 @@ export const InstanceDefaultsForm: React.FC = () => {
 
   return (
     <form onSubmit={save} className="space-y-3">
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-2">
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-300">{t.settings.defaultsMaxMemory}</span>
@@ -95,7 +93,14 @@ export const InstanceDefaultsForm: React.FC = () => {
       </div>
       <div className="space-y-1.5">
         {label("jvm", t.instSettings.jvmTitle)}
-        <Input {...field("jvm")} placeholder={t.instSettings.jvmPlaceholder} className={FIELD_CLASS} />
+        <textarea
+ {...field("jvm")}
+ placeholder={t.instSettings.jvmPlaceholder}
+ rows={3}
+ spellCheck={false}
+ className="w-full resize-y rounded-xl border border-white/10 bg-black/30 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-400"
+ />
+      </div>
       </div>
       <div className="flex justify-end">
         <Button type="submit" size="sm" className="h-8 px-4 text-xs">

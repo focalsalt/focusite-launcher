@@ -872,7 +872,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                           })}
 
                           {/* 當微軟帳號未持有任何官方披風時的直觀提示 */}
-                          {accountCapes.length === 0 && (
+                          {accountCapes.length === 0 && !hasValidToken && (
                             <div className="col-span-full rounded-xl border border-white/10 bg-white/[0.02] p-6 text-center space-y-3 mt-2">
                               <Sparkles className="h-7 w-7 text-slate-400 mx-auto" />
                               {!hasValidToken ? (
@@ -895,16 +895,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                                     </div>
                                   )}
                                 </>
-                              ) : (
-                                <>
-                                  <p className="text-xs font-bold text-slate-300">
-                                    {t.skin.noCapesTitle}
-                                  </p>
-                                  <p className="text-2xs text-slate-400 max-w-md mx-auto leading-relaxed">
-                                    {t.skin.noCapesDesc}
-                                  </p>
-                                </>
-                              )}
+                              ) : null}
                             </div>
                           )}
                         </div>

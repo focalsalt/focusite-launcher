@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useState } from "react";
 import { Braces, Gamepad2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { instanceService } from "@/services/instanceService";
 import type { MinecraftInstance } from "@/types/navigation";
 import { formatEnvVars, parseEnvVars, splitArgs } from "@/lib/launchOptions";
@@ -13,10 +12,12 @@ import { SectionHeading } from "./shared";
 interface LaunchOptionsSectionsProps {
   instance: MinecraftInstance;
   onInstanceUpdated?: (updated: MinecraftInstance) => void;
+  /** The JVM arguments section, shown beside the game arguments. */
+  jvmArgs: React.ReactNode;
 }
 
-/** Game arguments and environment variables of one instance. */
-export const LaunchOptionsSections: React.FC<LaunchOptionsSectionsProps> = ({ instance, onInstanceUpdated }) => {
+/** Environment variables, then the JVM and game arguments side by side. */
+export const LaunchOptionsSections: React.FC<LaunchOptionsSectionsProps> = ({ instance, onInstanceUpdated, jvmArgs }) => {
   const { t } = useI18n();
   const id = useId();
   const [gameArgs, setGameArgs] = useState<string>("");
@@ -55,28 +56,6 @@ export const LaunchOptionsSections: React.FC<LaunchOptionsSectionsProps> = ({ in
     <>
       <section className="space-y-3">
         <SectionHeading
-          icon={<Gamepad2 className="h-4 w-4 text-brand-light" />}
-          title={t.instSettings.gameArgsTitle}
-          description={t.instSettings.jvmHint}
-        />
-        <div className="flex gap-2 pt-1">
-          <Input
-            value={gameArgs}
-            onChange={(e) => setGameArgs(e.target.value)}
-            placeholder={t.instSettings.jvmPlaceholder}
-            aria-label={t.instSettings.gameArgsTitle}
-            className="h-9 border-white/10 bg-black/30 font-mono text-xs"
-          />
-          <Button size="sm" onClick={() => void save({ customGameArgs: splitArgs(gameArgs) })} className="h-9 shrink-0 px-4 text-xs">
-            {t.common.save}
-          </Button>
-        </div>
-      </section>
-
-      <div className="h-px w-full bg-white/5" />
-
-      <section className="space-y-3">
-        <SectionHeading
           icon={<Braces className="h-4 w-4 text-brand-light" />}
           title={t.instSettings.envTitle}
           description={t.instSettings.envDesc}
@@ -97,6 +76,33 @@ export const LaunchOptionsSections: React.FC<LaunchOptionsSectionsProps> = ({ in
           </Button>
         </div>
       </section>
+
+      <div className="h-px w-full bg-white/5" />
+
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-8 lg:grid-cols-2">
+        {jvmArgs}
+        <section className="space-y-3">
+          <SectionHeading
+            icon={<Gamepad2 className="h-4 w-4 text-brand-light" />}
+            title={t.instSettings.gameArgsTitle}
+            description={t.instSettings.jvmHint}
+          />
+          <div className="flex items-start gap-2 pt-1">
+            <textarea
+ value={gameArgs}
+ onChange={(e) => setGameArgs(e.target.value)}
+ placeholder={t.instSettings.jvmPlaceholder}
+ aria-label={t.instSettings.gameArgsTitle}
+ rows={3}
+ spellCheck={false}
+ className="w-full resize-y rounded-xl border border-white/10 bg-black/30 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-400"
+ />
+            <Button size="sm" onClick={() => void save({ customGameArgs: splitArgs(gameArgs) })} className="h-9 shrink-0 px-4 text-xs">
+              {t.common.save}
+            </Button>
+          </div>
+        </section>
+      </div>
     </>
   );
 };

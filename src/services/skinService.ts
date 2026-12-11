@@ -1,7 +1,6 @@
 //! Local skin management service communicating with Tauri backend.
 
-import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "@/lib/tauri";
+import { transport } from "./transport";
 
 export interface SkinItem {
   id: string;
@@ -17,22 +16,20 @@ export const skinService = {
    * Lists all local skin files stored in %APPDATA%/focusite_launcher/skins/.
    */
   async listLocalSkins(): Promise<SkinItem[]> {
-    if (isTauri()) {
-      try {
-        const list = await invoke<SkinItem[]>("skin_list_local");
-        return list.map((item) => {
-          const blob = new Blob([new Uint8Array(item.bytes)], {
-            type: "image/png",
-          });
-          const blobUrl = URL.createObjectURL(blob);
-          return {
-            ...item,
-            blobUrl,
-          };
+    try {
+      const list = await transport.call<SkinItem[]>("skin_list_local");
+      return list.map((item) => {
+        const blob = new Blob([new Uint8Array(item.bytes)], {
+          type: "image/png",
         });
-      } catch (err) {
-        console.error("Tauri skin_list_local failed:", err);
-      }
+        const blobUrl = URL.createObjectURL(blob);
+        return {
+          ...item,
+          blobUrl,
+        };
+      });
+    } catch (err) {
+      console.error("skin_list_local failed:", err);
     }
     return [];
   },
@@ -44,30 +41,22 @@ export const skinService = {
     const arrayBuffer = await file.arrayBuffer();
     const bytes = Array.from(new Uint8Array(arrayBuffer));
 
-    if (isTauri()) {
-      const item = await invoke<SkinItem>("skin_save_local", {
-        name,
-        bytes,
-      });
-      const blob = new Blob([new Uint8Array(item.bytes)], {
-        type: "image/png",
-      });
-      const blobUrl = URL.createObjectURL(blob);
-      return {
-        ...item,
-        blobUrl,
-      };
-    }
-
-    throw new Error("E_BROWSER_SKIN_UNSUPPORTED");
+    const item = await transport.call<SkinItem>("skin_save_local", {
+      name,
+      bytes,
+    });
+    const blob = new Blob([new Uint8Array(item.bytes)], {
+      type: "image/png",
+    });
+    const blobUrl = URL.createObjectURL(blob);
+    return {
+      ...item,
+      blobUrl,
+    };
   },
 
   /**
    * Deletes a local skin file.
    */
-  async deleteLocalSkin(filename: string): Promise<void> {
-    if (isTauri()) {
-      await invoke("skin_delete_local", { filename });
-    }
-  },
+  deleteLocalSkin: (filename: string) => transport.call<void>("skin_delete_local", { filename }),
 };

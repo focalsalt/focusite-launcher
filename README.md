@@ -37,6 +37,8 @@ The worker is bound to `focusite-p2p.focalsalt.net` in `server/signaling/wrangle
 VITE_SIGNALING_URL=https://focusite-p2p.focalsalt.net
 ```
 
+Logins are verified with Mojang through a second small server, `server/mojang-proxy` (Mojang refuses Cloudflare's addresses). Run it on any ordinary host with `KEY=<long random string> node server/mojang-proxy/proxy.mjs`, then give the Worker its origin and key: set `VERIFY_URL` in `[vars]` of `wrangler.toml` and run `pnpm exec wrangler secret put VERIFY_KEY`. Until this is done the Worker refuses every login. For local development only, `ALLOW_UNVERIFIED_LOGINS = "1"` skips the check.
+
 Create a group in the launcher and send the invite link to friends. The first launch also needs one click on "Allow firewall" (adds an inbound UDP allow rule for the launcher on private and domain networks; tunnels use UDP 47400-47499). If Windows labels your home Wi-Fi "Public", switch it to "Private".
 
 ## Development

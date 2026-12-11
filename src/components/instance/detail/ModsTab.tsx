@@ -4,7 +4,10 @@ import { FolderOpen, Package, ShoppingBag } from "lucide-react";
 import { SelectButton, SelectionBar, useFileSelection } from "./SelectionBar";
 import { Button } from "@/components/ui/button";
 import { instanceService } from "@/services/instanceService";
-import { workshopService } from "@/services/workshopService";
+import { workshopService, type ModUpdateItem } from "@/services/workshopService";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "@/lib/toast";
+import { toUserMessage } from "@/lib/errorMessage";
 import type { MinecraftInstance, VersionCapabilities } from "@/types/navigation";
 import type { ModFileInfo } from "@/services/instanceService";
 import { FramelessEmptyState, tabContentVariants, ModItem } from "./shared";
@@ -22,11 +25,13 @@ interface ModsTabProps {
   toggleCoremod: (filename: string, enabled: boolean) => void | Promise<void>;
   onBulkToggle: (kind: "mods" | "coremods", filenames: string[], enabled: boolean) => void | Promise<void>;
   onBulkDelete: (kind: "mods" | "coremods", filenames: string[]) => Promise<void>;
+  /** The game is running: mods can be added but not removed. */
+  isRunning: boolean;
   tabDirection: number;
   ref?: React.Ref<HTMLDivElement>;
 }
 
-export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods, toggleMod, toggleCoremod, onBulkToggle, onBulkDelete, tabDirection, ref }: ModsTabProps) => {
+export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods, toggleMod, toggleCoremod, onBulkToggle, onBulkDelete, isRunning, tabDirection, ref }: ModsTabProps) => {
   const { t } = useI18n();
   const [legacyModTab, setLegacyModTab] = useState<"mods" | "coremods">("mods");
   const sel = useFileSelection();
@@ -40,6 +45,31 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
   const act = async (run: (names: string[]) => void | Promise<void>) => {
     await run([...sel.selected]);
     sel.stop();
+  };
+  const [updates, setUpdates] = useState<ModUpdateItem[] | null>(null);
+  const [applying, setApplying] = useState(false);
+  const checkUpdates = async () => {
+    try {
+      const found = await workshopService.checkModUpdates(instance.id, [...sel.selected]);
+      if (found.length === 0) toast(t.selection.updatesNone, "success");
+      else setUpdates(found);
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    }
+  };
+  const applyUpdates = async () => {
+    if (!updates) return;
+    setApplying(true);
+    try {
+      const done = await workshopService.applyModUpdates(instance.id, updates.map((u) => u.original_filename));
+      toast(t.selection.updatesApplied(done), "success");
+      setUpdates(null);
+      sel.stop();
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    } finally {
+      setApplying(false);
+    }
   };
   const pill = useSlidingIndicator(legacyModTab);
   const sides = useModSides(instance.id, mods);
@@ -150,7 +180,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                           description={t.mods.emptyDesc}
                         />
                       ) : (
-                        <AnimatePresence initial={false}>
+                        <div><AnimatePresence initial={false}>
                           {mods.map((mod) => (
                             <ModItem
                               key={mod.filename}
@@ -165,7 +195,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                               onSelect={sel.toggle}
                             />
                           ))}
-                        </AnimatePresence>
+                        </AnimatePresence></div>
                       )
                     ) : coremods.length === 0 ? (
                       <FramelessEmptyState
@@ -174,7 +204,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyCoreDesc}
                       />
                     ) : (
-                      <AnimatePresence initial={false}>
+                      <div><AnimatePresence initial={false}>
                         {coremods.map((mod) => (
                           <ModItem
                             key={mod.filename}
@@ -186,7 +216,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             onSelect={sel.toggle}
                           />
                         ))}
-                      </AnimatePresence>
+                      </AnimatePresence></div>
                     )}
                   </>
                 ) : (
@@ -229,7 +259,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                         description={t.mods.emptyDesc2}
                       />
                     ) : (
-                      <AnimatePresence initial={false}>
+                      <div><AnimatePresence initial={false}>
                         {mods.map((mod) => (
                           <ModItem
                             key={mod.filename}
@@ -244,7 +274,7 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                             onSelect={sel.toggle}
                           />
                         ))}
-                      </AnimatePresence>
+                      </AnimatePresence></div>
                     )}
                   </>
                 )}
@@ -256,8 +286,32 @@ export const ModsTab: React.FC<ModsTabProps> = ({ instance, caps, mods, coremods
                     onCancel={sel.stop}
                     onEnable={() => void act((names) => onBulkToggle(kind, names, true))}
                     onDisable={() => void act((names) => onBulkToggle(kind, names, false))}
+                    onCheckUpdates={kind === "mods" ? checkUpdates : undefined}
                     onDelete={() => act((names) => onBulkDelete(kind, names))}
+                    deleteLockedHint={isRunning ? t.selection.deleteLockedRunning : undefined}
                 />
+                <Dialog open={updates !== null} onOpenChange={(o) => !o && !applying && setUpdates(null)}>
+                  <DialogContent className="max-w-md" onClose={applying ? undefined : () => setUpdates(null)}>
+                    <DialogHeader>
+                      <DialogTitle className="pr-8">{t.selection.updatesTitle(updates?.length ?? 0)}</DialogTitle>
+                    </DialogHeader>
+                    <p className="text-xs text-slate-400">{t.selection.updatesBody}</p>
+                    <ul className="max-h-60 space-y-1 overflow-y-auto text-xs text-slate-200">
+                      {updates?.map((u) => (
+                        <li key={u.original_filename} className="break-all rounded-lg bg-white/5 px-3 py-2">
+                          <span className="text-slate-400">{u.original_filename}</span>
+                          <span className="px-1.5 text-slate-500">→</span>
+                          <span>{u.new_filename}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="flex justify-end pt-2">
+                      <Button size="sm" disabled={applying} onClick={() => void applyUpdates()} className="text-xs">
+                        {t.selection.updateAll}
+                      </Button>
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </motion.div>
   );
 };

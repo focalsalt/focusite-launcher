@@ -338,7 +338,8 @@ pub async fn instance_provision(app: tauri::AppHandle, instance_id: String) -> R
     })
     .await?;
     let lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Provisioning)?;
-    super::provisioning::ensure_instance_provisioned(&app, &instance_id, &cfg, &lease).await.map(|_| ())
+    let sink = super::provisioning::TauriSink::new(&app, &instance_id);
+    super::provisioning::ensure_instance_provisioned(&sink, &instance_id, &cfg, &lease).await.map(|_| ())
 }
 
 #[cfg(test)]

@@ -2,23 +2,18 @@ import { DURATION } from "@/lib/motion";
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
-  ShieldCheck,
-  ExternalLink,
-  Copy,
-  Check,
   RefreshCw,
   AlertCircle,
   ArrowLeft,
   KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UserAccount } from "@/types/navigation";
-import { useAppVersion } from "@/lib/useAppVersion";
 import { useI18n } from "@/i18n";
 import { useDeviceCodeLogin } from "./useDeviceCodeLogin";
 import { LoginSteps } from "./LoginSteps";
+import { DeviceCodePanel } from "./DeviceCodePanel";
 import { cn } from "@/lib/utils";
 
 interface AuthScreenProps {
@@ -27,7 +22,6 @@ interface AuthScreenProps {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
   const { t } = useI18n();
-  const appVersion = useAppVersion();
   const [stage, setStage] = useState<"welcome" | "device_code">("welcome");
   const {
     deviceInfo,
@@ -74,7 +68,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           >
             <div className="space-y-3">
               <div className="inline-flex items-center justify-center h-16 w-16 rounded-2xl bg-gradient-to-br from-brand to-brand-dark shadow-xl shadow-brand/20 border border-white/20">
-                <ShieldCheck className="h-9 w-9 text-on-solid" />
+                <img src="/focusite-icon.svg" alt="" className="h-10 w-10" />
               </div>
 
               <div className="space-y-1">
@@ -82,9 +76,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   <h1 className="text-2xl font-black tracking-tight text-slate-100">
                     Focusite Launcher
                   </h1>
-                  <Badge variant="outline" className="text-3xs border-brand-light/40 text-brand-light">
-                    {appVersion ? `v${appVersion}` : ""}
-                  </Badge>
                 </div>
                 <p className="text-xs text-slate-400">
                   {t.auth.tagline}
@@ -93,14 +84,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             </div>
 
             <Card className="border-white/10 bg-white/5 backdrop-blur-xl shadow-2xl">
-              <CardHeader className="pb-3 text-left">
-                <CardTitle className="text-base text-slate-100">{t.auth.loginTitle}</CardTitle>
-                <CardDescription className="text-xs text-slate-300 leading-relaxed">
-                  {t.auth.loginDesc}
-                </CardDescription>
-              </CardHeader>
 
-              <CardContent className="space-y-4 pt-2">
+              <CardContent className="p-4">
                 <Button
                   size="lg"
                   onClick={startLoginFlow}
@@ -109,10 +94,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   <KeyRound className="h-4 w-4" />
                   <span>{t.auth.loginButton}</span>
                 </Button>
-
-                <div className="text-2xs text-center leading-relaxed">
-                  {t.auth.loginNote}
-                </div>
               </CardContent>
             </Card>
           </motion.div>
@@ -143,9 +124,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                     </Button>
                   )}
                 </div>
-                <CardDescription className="text-xs text-slate-400">
-                  {t.auth.confirmIdentity}
-                </CardDescription>
               </CardHeader>
 
               <CardContent className="space-y-4">
@@ -200,56 +178,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                         initial={{ opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: DURATION.slow }}
-                        className="space-y-4"
                       >
-                        <div className="space-y-2 text-center">
-                          <span className="text-xs text-slate-400">{t.auth.yourCode}</span>
-                          <div className="flex items-center justify-center gap-2">
-                            <span className="font-mono text-2xl font-black tracking-widest text-brand-light bg-scrim/60 px-4 py-2 rounded-xl border border-brand-light/40 shadow-inner">
-                              {deviceInfo.user_code}
-                            </span>
-                            <Button
-                              size="icon"
-                              variant="outline"
-                              onClick={handleCopyCode}
-                              className="h-10 w-10 border-white/10 bg-white/5 hover:bg-white/10"
-                            >
-                              {isCopied ? (
-                                <Check className="h-4 w-4 text-success-400" />
-                              ) : (
-                                <Copy className="h-4 w-4 text-slate-300" />
-                              )}
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-white/10 bg-white/5 p-4 space-y-3 text-xs text-slate-300">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium text-slate-200">{t.auth.step1}</span>
-                            <Button
-                              size="sm"
-                              onClick={handleOpenBrowser}
-                              className="gap-1.5 h-8 bg-brand hover:bg-brand-hover text-on-solid text-xs font-semibold shadow-md shadow-brand/20"
-                            >
-                              <span>{t.auth.openPage}</span>
-                              <ExternalLink className="h-3 w-3" />
-                            </Button>
-                          </div>
-                          <p className="text-2xs">
-                            {t.auth.openPageHint}
-                            <span className="text-slate-400 block mt-0.5 font-mono">
-                              {deviceInfo.verification_uri}
-                            </span>
-                          </p>
-                          <p className="text-2xs text-slate-300">
-                            {t.auth.step2}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center justify-center gap-2 text-xs pt-1">
-                          <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-light" />
-                          <span>{pollingStatus}</span>
-                        </div>
+                        <DeviceCodePanel
+                          userCode={deviceInfo.user_code}
+                          isCopied={isCopied}
+                          pollingStatus={pollingStatus}
+                          onCopy={handleCopyCode}
+                          onOpenPage={handleOpenBrowser}
+                        />
                       </motion.div>
                     )}
                   </>

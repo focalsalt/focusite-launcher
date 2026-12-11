@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { transport } from "./transport";
 import { toast } from "@/lib/toast";
 import { toUserMessage } from "@/lib/errorMessage";
 import { currentLanguage, dictionaries } from "@/i18n/language";
@@ -99,11 +99,17 @@ export interface MigrationPlan {
   compatible_unchanged: string[];
 }
 
+export interface ModUpdateItem {
+  original_filename: string;
+  mod_name: string;
+  new_filename: string;
+}
+
 export const workshopService = {
   /** `world` is the world folder a data pack goes into. */
   async openWorkshopWindow(instanceId: string, projectType: "mod" | "resourcepack" | "shader" | "datapack", world?: string): Promise<void> {
     try {
-      await invoke("open_instance_workshop_window", { instanceId, projectType, world: world ?? null });
+      await transport.call("open_instance_workshop_window", { instanceId, projectType, world: world ?? null });
     } catch (err) {
       console.error("open_instance_workshop_window failed:", err);
       toast(toUserMessage(err, dictionaries[currentLanguage()].errorCodes.E_WORKSHOP_WINDOW_FAILED), "error");
@@ -119,7 +125,7 @@ export const workshopService = {
     limit: number = 20,
     filters?: WorkshopSearchFilters
   ): Promise<WorkshopProjectSummary[]> {
-    return await invoke<WorkshopProjectSummary[]>("workshop_search_projects", {
+    return await transport.call<WorkshopProjectSummary[]>("workshop_search_projects", {
       query,
       projectType,
       gameVersion,
@@ -131,11 +137,11 @@ export const workshopService = {
   },
 
   async listCategories(projectType: string): Promise<WorkshopCategory[]> {
-    return await invoke<WorkshopCategory[]>("workshop_list_categories", { projectType });
+    return await transport.call<WorkshopCategory[]>("workshop_list_categories", { projectType });
   },
 
   async getProject(projectId: string): Promise<WorkshopProjectDetail> {
-    return await invoke<WorkshopProjectDetail>("workshop_get_project", { projectId });
+    return await transport.call<WorkshopProjectDetail>("workshop_get_project", { projectId });
   },
 
   async listVersions(
@@ -143,7 +149,7 @@ export const workshopService = {
     gameVersion?: string,
     loader?: string
   ): Promise<WorkshopVersionItem[]> {
-    return await invoke<WorkshopVersionItem[]>("workshop_list_versions", {
+    return await transport.call<WorkshopVersionItem[]>("workshop_list_versions", {
       projectId,
       gameVersion,
       loader,
@@ -154,7 +160,7 @@ export const workshopService = {
     instanceId: string,
     selectedItems: [string, string][]
   ): Promise<InstallPlan> {
-    return await invoke<InstallPlan>("workshop_resolve_install_plan", {
+    return await transport.call<InstallPlan>("workshop_resolve_install_plan", {
       instanceId,
       selectedItems,
     });
@@ -166,7 +172,7 @@ export const workshopService = {
     itemsToDownload: InstallPlanItem[],
     world?: string,
   ): Promise<number> {
-    return await invoke<number>("workshop_execute_install_plan", {
+    return await transport.call<number>("workshop_execute_install_plan", {
       instanceId,
       projectType,
       itemsToDownload,
@@ -179,7 +185,7 @@ export const workshopService = {
     targetVersion: string,
     targetLoader: string
   ): Promise<MigrationPlan> {
-    return await invoke<MigrationPlan>("instance_plan_stack_migration", {
+    return await transport.call<MigrationPlan>("instance_plan_stack_migration", {
       instanceId,
       targetVersion,
       targetLoader,
@@ -193,7 +199,7 @@ export const workshopService = {
     targetLoaderVersion: string | null,
     plan: MigrationPlan
   ): Promise<unknown> {
-    return await invoke("instance_execute_stack_migration", {
+    return await transport.call("instance_execute_stack_migration", {
       instanceId,
       targetVersion,
       targetLoader,
@@ -201,5 +207,15 @@ export const workshopService = {
       // Rust names this argument `_untrusted_plan`, which Tauri exposes as `untrustedPlan`.
       untrustedPlan: plan,
     });
+  },
+
+  /** Mods among `filenames` that have a newer file for the instance's Minecraft version and loader. */
+  async checkModUpdates(instanceId: string, filenames: string[]): Promise<ModUpdateItem[]> {
+    return await transport.call<ModUpdateItem[]>("instance_check_mod_updates", { instanceId, filenames });
+  },
+
+  /** Replaces the named mods with their newer files; returns how many were replaced. */
+  async applyModUpdates(instanceId: string, filenames: string[]): Promise<number> {
+    return await transport.call<number>("instance_apply_mod_updates", { instanceId, filenames });
   },
 };

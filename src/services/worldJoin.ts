@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { transport } from "./transport";
 import { join, tempDir } from "@tauri-apps/api/path";
 import { p2pService } from "@/services/p2pService";
 import { partyService, type ShareInfo, type ShareMod, type ShareSpec } from "@/services/partyService";
@@ -17,7 +17,7 @@ export interface JoinPlan {
 export type JoinStep = "linking" | "jar" | "creating" | "provisioning" | "mods";
 
 export const planJoin = async (spec: ShareSpec): Promise<JoinPlan> => {
-  const found = await invoke<{ instanceId: string | null; missing: ShareMod[] }>("instance_find_match", { spec });
+  const found = await transport.call<{ instanceId: string | null; missing: ShareMod[] }>("instance_find_match", { spec });
   const known = (m: ShareMod) => !!(m.downloadUrl && m.projectId && m.versionId);
   return { instanceId: found.instanceId, install: found.missing.filter(known), manual: found.missing.filter((m) => !known(m)) };
 };
@@ -76,6 +76,17 @@ const toPlanItem = (m: ShareMod): InstallPlanItem => ({
   already_installed: false,
 });
 
+/** Opens only the tunnel: the guest then starts any instance of their own and joins from "LAN worlds". Nothing is installed. */
+export const linkSharedWorld = async (share: ShareInfo): Promise<void> => {
+  try {
+    partyService.requestJoin(share.by);
+    await waitLinked(share.by);
+  } catch (e) {
+    partyService.leaveWorld();
+    throw e;
+  }
+};
+
 /**
  * Joins a shared world: opens the tunnel, then builds (or tops up) the instance that fits it. Returns the instance id.
  * The tunnel comes first because a custom loader jar can only come through it. A failure closes the tunnel again.
@@ -96,9 +107,9 @@ export const joinSharedWorld = async (share: ShareInfo, plan: JoinPlan, onStep: 
         jarPath = await fetchJar(session, share.spec.customJar);
       }
       onStep("creating");
-      instanceId = (await invoke<{ id: string }>("instance_create_from_share", { spec: share.spec, jarPath })).id;
+      instanceId = (await transport.call<{ id: string }>("instance_create_from_share", { spec: share.spec, jarPath })).id;
       onStep("provisioning");
-      await invoke("instance_provision", { instanceId });
+      await transport.call("instance_provision", { instanceId });
     }
     if (plan.install.length > 0) {
       onStep("mods");

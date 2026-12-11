@@ -1,6 +1,15 @@
 // Pure message rules shared by the Durable Object and its tests (no Cloudflare imports).
 
 export const MAX_MEMBERS = 8;
+
+/**
+ * How a launcher login is checked. With the Mojang proxy configured the profile is verified; without it logins are
+ * refused, because an unverified server lets anyone sign in as an offline player (and keep them locked out).
+ * `ALLOW_UNVERIFIED_LOGINS=1` is the explicit opt-out for local development.
+ */
+export type LoginCheck = "verify" | "unverified" | "refuse";
+export const loginCheck = (env: { VERIFY_URL?: string; VERIFY_KEY?: string; ALLOW_UNVERIFIED_LOGINS?: string }): LoginCheck =>
+  env.VERIFY_URL && env.VERIFY_KEY ? "verify" : env.ALLOW_UNVERIFIED_LOGINS === "1" ? "unverified" : "refuse";
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 
 export type ClientMessage =
