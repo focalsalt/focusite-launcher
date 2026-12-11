@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { AlertTriangle, CheckCircle2, ExternalLink, FolderOpen, RefreshCw } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, ExternalLink, FolderOpen, FolderSearch, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,6 +13,7 @@ import {
   newJobId,
   listenJobProgress,
   IMPORT_PROGRESS_EVENT,
+  DownloadMatch,
   JobProgress,
   MissingModItem,
   ModpackImportResult,
@@ -38,6 +39,66 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
   const [isRetrying, setIsRetrying] = useState<boolean>(false);
   const [isRescanning, setIsRescanning] = useState<boolean>(false);
   const isReady = missingMods.length === 0;
+  const [matches, setMatches] = useState<DownloadMatch[] | null>(null);
+  // Matches the user ticked, by position in the missing list; only content-verified ones start ticked.
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [isAdopting, setIsAdopting] = useState<boolean>(false);
+
+  // Only the newest scan may show its result: matches carry positions in the list the scan was sent with.
+  const scanSeq = useRef(0);
+
+  const scanDownloads = async (silent: boolean) => {
+    if (missingMods.length === 0) return;
+    const seq = ++scanSeq.current;
+    if (!silent) setIsScanning(true);
+    try {
+      const found = await modpackService.findMissingInDownloads(result.instanceId, missingMods);
+      if (seq !== scanSeq.current) return;
+      if (found.length === 0) {
+        if (!silent) toast(t.importPack.downloadsNone, "info");
+        setMatches(null);
+      } else {
+        setMatches(found);
+        setTicked((prev) => new Set(found.filter((m) => m.verified || prev.has(m.index)).map((m) => m.index)));
+      }
+    } catch (err) {
+      if (!silent) toast(toUserMessage(err), "error");
+    } finally {
+      if (!silent) setIsScanning(false);
+    }
+  };
+
+  // Looks by itself when the page opens and whenever the window returns to the front (after a browser download).
+  useEffect(() => {
+    void scanDownloads(true);
+    const onFocus = () => void scanDownloads(true);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      scanSeq.current++;
+      window.removeEventListener("focus", onFocus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result.instanceId, missingMods]);
+
+  const handleAdopt = async () => {
+    if (!matches) return;
+    const chosen = matches.filter((m) => ticked.has(m.index) && missingMods[m.index]);
+    setIsAdopting(true);
+    try {
+      const copied = await modpackService.adoptDownloadedFiles(
+        result.instanceId,
+        chosen.map((m) => ({ item: missingMods[m.index], sourcePath: m.sourcePath })),
+      );
+      toast(t.importPack.downloadsAdded(copied), "success");
+      setMatches(null);
+      onMissingModsChange(await modpackService.rescanMissingMods(result.instanceId, missingMods));
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    } finally {
+      setIsAdopting(false);
+    }
+  };
 
   const handleRetryDownloads = async () => {
     const importId = newJobId();
@@ -164,6 +225,62 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
         </div>
       </div>
 
+      {matches && (
+        <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-200">{t.importPack.downloadsFound(matches.length)}</span>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setMatches(null)}>
+                {t.importPack.downloadsSkip}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isAdopting || ticked.size === 0}
+                onClick={handleAdopt}
+                className="h-7 bg-brand text-xs text-on-solid hover:bg-brand-hover"
+              >
+                {t.importPack.downloadsAdd(ticked.size)}
+              </Button>
+            </div>
+          </div>
+          <ul className="max-h-32 space-y-1.5 overflow-y-auto">
+            {matches.map((m) => (
+              <li key={m.index} className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-brand"
+                  checked={ticked.has(m.index)}
+                  onChange={(e) =>
+                    setTicked((prev) => {
+                      const next = new Set(prev);
+                      if (e.target.checked) next.add(m.index);
+                      else next.delete(m.index);
+                      return next;
+                    })
+                  }
+                  aria-label={m.sourceName}
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="truncate font-mono text-slate-200">{m.sourceName}</p>
+                  {m.verified ? (
+                    <p className="flex items-center gap-1 text-2xs text-brand-light">
+                      <ShieldCheck className="h-3 w-3" />
+                      {t.importPack.downloadsVerified}
+                    </p>
+                  ) : (
+                    <p className="flex items-center gap-1 text-2xs text-warning-400">
+                      <AlertTriangle className="h-3 w-3" />
+                      {t.importPack.downloadsNameOnly}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Footer actions; finish is disabled while anything is missing */}
       <div className="flex items-center justify-between pt-2 border-t border-white/5">
         <div className="flex items-center gap-2">
@@ -187,6 +304,17 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
           >
             <FolderOpen className="h-3.5 w-3.5 text-brand-light" />
             {t.importPack.openModsFolder}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void scanDownloads(false)}
+            disabled={isReady || isScanning || isAdopting || isRetrying}
+            className="gap-1.5 text-xs h-8 border-white/10 bg-white/5 hover:bg-white/10"
+          >
+            <FolderSearch className={cn("h-3.5 w-3.5 text-brand-light", isScanning && "animate-pulse")} />
+            {t.importPack.findInDownloads}
           </Button>
         </div>
 

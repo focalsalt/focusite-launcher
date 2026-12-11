@@ -110,15 +110,15 @@ export const MainBootOverlay: React.FC = () => {
           className="mt-3.5 flex flex-col items-center text-center"
           data-tauri-drag-region
         >
-          <div
+          <span
             data-tauri-drag-region
-            className="text-base font-bold tracking-[0.06em] text-slate-100 drop-shadow"
+            className="text-xs tracking-[0.03em] text-slate-400"
           >
-            Focusite Launcher
-          </div>
+            {t.app.preparingWorkspace}
+          </span>
           <div
             data-tauri-drag-region
-            className="mt-3 h-[2px] w-[148px] overflow-hidden rounded-full bg-slate-400/15"
+            className="mt-2.5 h-[2px] w-[148px] overflow-hidden rounded-full bg-slate-400/15"
           >
             <div
               className="fc-boot-progress-beam h-full w-[42%] rounded-full"
@@ -129,12 +129,6 @@ export const MainBootOverlay: React.FC = () => {
               }}
             />
           </div>
-          <span
-            data-tauri-drag-region
-            className="mt-2.5 text-xs tracking-[0.03em] text-slate-400"
-          >
-            {t.app.preparingWorkspace}
-          </span>
         </div>
       </div>
     </motion.div>

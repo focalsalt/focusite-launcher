@@ -6,23 +6,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Tip } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { toAssetSrc } from "@/lib/assetUrl";
-import { presetIconPngBytes, presetIconUrl, type PresetIconId } from "@/lib/presetIcons";
 import { instanceService } from "@/services/instanceService";
 import { MinecraftInstance } from "@/types/navigation";
 import { cn } from "@/lib/utils";
-
-const PRESET_ICONS = [
-  { id: "grass", labelKey: "presetGrass" },
-  { id: "crafting_table", labelKey: "presetCraftingTable" },
-  { id: "furnace", labelKey: "presetFurnace" },
-  { id: "diamond", labelKey: "presetDiamond" },
-  { id: "redstone", labelKey: "presetRedstone" },
-  { id: "creeper", labelKey: "presetCreeper" },
-  { id: "tnt", labelKey: "presetTnt" },
-  { id: "bookshelf", labelKey: "presetBookshelf" },
-  { id: "ender_chest", labelKey: "presetEnderChest" },
-  { id: "sword", labelKey: "presetSword" },
-] as const;
 
 interface InstanceIconDialogProps {
   instance: MinecraftInstance;
@@ -69,12 +55,6 @@ export const InstanceIconDialog: React.FC<InstanceIconDialogProps> = ({
     const path = selected;
     await applyIcon(() => instanceService.setInstanceIconFromFile(instance.id, path), "Failed to set icon from file:");
   };
-
-  const handleSelectPresetIcon = (presetId: PresetIconId) =>
-    applyIcon(
-      async () => instanceService.setInstancePresetIcon(instance.id, presetId, await presetIconPngBytes(presetId)),
-      "Failed to set preset icon:"
-    );
 
   const handleResetIcon = () => applyIcon(() => instanceService.resetInstanceIcon(instance.id), "Failed to reset icon:");
 
@@ -138,31 +118,6 @@ export const InstanceIconDialog: React.FC<InstanceIconDialogProps> = ({
                   </Button>
                 </Tip>
               )}
-            </div>
-          </div>
-
-          {/* Bundled presets */}
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-slate-300">{t.inst.presetIcons}</span>
-            <div className="grid grid-cols-5 gap-2">
-              {PRESET_ICONS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  disabled={isSettingIcon}
-                  onClick={() => handleSelectPresetIcon(preset.id)}
-                  className="flex flex-col items-center gap-1 p-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 hover:border-brand-light/50 transition-all text-center group cursor-pointer"
-                >
-                  <img
-                    src={presetIconUrl(preset.id)}
-                    alt=""
-                    className="h-9 w-9 rounded-lg shadow-inner group-hover:scale-105 transition-transform [image-rendering:pixelated]"
-                  />
-                  <span className="text-3xs text-slate-300 group-hover:text-white font-medium truncate max-w-full">
-                    {t.inst[preset.labelKey]}
-                  </span>
-                </button>
-              ))}
             </div>
           </div>
 

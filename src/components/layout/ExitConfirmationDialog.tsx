@@ -1,6 +1,6 @@
 import * as React from "react";
 import { motion } from "motion/react";
-import { AlertTriangle, Minimize2, Power, X } from "lucide-react";
+import { AlertTriangle, Minimize2, Power } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -30,7 +30,7 @@ export const ExitConfirmationDialog: React.FC<ExitConfirmationDialogProps> = ({
   const { t } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border-white/10 bg-slate-900 text-slate-100 shadow-2xl">
+      <DialogContent onClose={() => onOpenChange(false)} className="max-w-md border-white/10 bg-slate-900 text-slate-100 shadow-2xl">
         <DialogHeader>
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-warning-500/30 bg-warning-500/10 text-warning-400 shadow-[0_0_16px_rgba(245,158,11,0.2)]">
@@ -54,19 +54,6 @@ export const ExitConfirmationDialog: React.FC<ExitConfirmationDialogProps> = ({
         </div>
 
         <DialogFooter className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
-          <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenChange(false)}
-              className="w-full border-white/10 bg-transparent text-xs text-slate-300 hover:bg-white/5 sm:w-auto"
-            >
-              <X className="mr-1.5 h-3.5 w-3.5" />
-              {t.exit.cancel}
-            </Button>
-          </motion.div>
-
           <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
             <Button
               type="button"

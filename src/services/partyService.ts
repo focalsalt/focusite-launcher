@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { transport } from "./transport";
 import { SIGNALING_SERVER } from "@/lib/signalingServer";
 import { p2pService, type TurnServer } from "@/services/p2pService";
 import { toUserMessage } from "@/lib/errorMessage";
@@ -121,6 +121,8 @@ class PartyService {
   private nextLine = 1;
   /** Invites already shown, so a repeated poll never shows one twice. */
   private seen = new Set<string>();
+  /** A create() is running; a second call (e.g. from a React effect seeing a transient idle) would fight it. */
+  private creating = false;
   /** Set by the app: the host removed this computer from the party. */
   onKicked: () => void = () => undefined;
   /** The world this computer shares (its LAN port and instance), while `share.by` is us. */
@@ -171,7 +173,7 @@ class PartyService {
 
   private async credentials(fresh: boolean): Promise<Credentials> {
     if (!this.account || !SIGNALING_SERVER) throw new Error("not configured");
-    return invoke<Credentials>("party_credentials", {
+    return transport.call<Credentials>("party_credentials", {
       accountId: this.account.id,
       launcher: { server: SIGNALING_SERVER, name: this.account.name },
       fresh,
@@ -198,10 +200,11 @@ class PartyService {
       if (this.state.partyId !== partyId) return false; // left or switched meanwhile
       if (await this.open(partyId, create, creds)) return true;
     }
-    if (this.state.partyId === partyId) {
+    // Our own party failing is shown by the offline screen, and create() resets the state once it gives up:
+    // going idle between its attempts would make observers start another create().
+    if (!create && this.state.partyId === partyId) {
       this.set(IDLE);
-      // Our own party failing is shown by the offline screen; only a failed join needs a chat line.
-      if (!create) this.addLine({ kind: "system", code: "connectFailed", target: toUserMessage(this.lastError) });
+      this.addLine({ kind: "system", code: "connectFailed", target: toUserMessage(this.lastError) });
     }
     return false;
   }
@@ -328,13 +331,23 @@ class PartyService {
 
   /** Starts a new party; a Party ID that is already taken is replaced by another one. */
   async create(): Promise<boolean> {
-    for (let i = 0; i < 3; i++) {
-      if (await this.connect(newPartyId(), true)) return true;
-      // Only a taken ID is worth another try; a failed login retried here would just hit the Mojang rate limit.
-      if (!this.lastError.startsWith("WebSocket")) break;
+    if (this.creating) return false;
+    this.creating = true;
+    try {
+      let tried = "";
+      for (let i = 0; i < 3; i++) {
+        tried = newPartyId();
+        if (await this.connect(tried, true)) return true;
+        // Only a taken ID is worth another try; a failed login retried here would just hit the Mojang rate limit.
+        if (!this.lastError.startsWith("WebSocket")) break;
+      }
+      // Still ours (not left or switched meanwhile): drop the half-open attempt so goOffline() can take over.
+      if (this.state.status === "connecting" && this.state.partyId === tried) this.set(IDLE);
+      this.goOffline();
+      return false;
+    } finally {
+      this.creating = false;
     }
-    this.goOffline();
-    return false;
   }
 
   /** Joins by Party ID (the host must have allowed it) or by an invite. */
@@ -436,7 +449,7 @@ class PartyService {
           const res = await p2pService.createOffer(this.local.instanceId, this.local.port, name, await this.turn());
           this.peers.set(`host:${from}`, res.session.sessionId);
           // A custom loader jar is the one file a guest may ask for through the tunnel.
-          const files = this.local.instanceId ? await invoke<Record<string, string>>("instance_share_files", { instanceId: this.local.instanceId }) : {};
+          const files = this.local.instanceId ? await transport.call<Record<string, string>>("instance_share_files", { instanceId: this.local.instanceId }) : {};
           if (Object.keys(files).length > 0) await p2pService.serveFiles(res.session.sessionId, files);
           this.send({ type: "rtc", to: from, kind: "offer", data: res.code });
         } else if (kind === "offer" && this.wanted === from) {
@@ -533,5 +546,5 @@ export const useParty = (): PartyState => useSyncExternalStore(partyService.subs
 /** Friends poll: invites arrive within this long of being sent. */
 export const partyApi = {
   poll: (accountId: string, server: string, name: string, friendIds: string[]): Promise<PartyInvite[]> =>
-    invoke<PartyInvite[]>("party_poll", { accountId, launcher: { server, name }, friendIds }),
+    transport.call<PartyInvite[]>("party_poll", { accountId, launcher: { server, name }, friendIds }),
 };

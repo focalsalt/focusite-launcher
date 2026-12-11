@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { transport } from "./transport";
 import type { PartyInvite } from "@/services/partyService";
 
 /** Names are the ones the game uses (`PresenceStatus` in authlib); UNKNOWN is a newer status, treated as online. */
@@ -56,7 +56,7 @@ export type FriendAction =
 export const friendsService = {
   /** Java Edition friends. With `sharePresence` off we post nothing, so every status comes back OFFLINE. */
   list: (accountId: string, sharePresence: boolean, launcher: LauncherConfig | null): Promise<FriendsList> =>
-    invoke<FriendsList>("friends_list", { accountId, sharePresence, launcher }),
+    transport.call<FriendsList>("friends_list", { accountId, sharePresence, launcher }),
   act: (accountId: string, action: FriendAction): Promise<FriendsSnapshot> =>
-    invoke<FriendsSnapshot>("friends_act", { accountId, action }),
+    transport.call<FriendsSnapshot>("friends_act", { accountId, action }),
 };

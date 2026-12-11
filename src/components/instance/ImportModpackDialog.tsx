@@ -18,7 +18,6 @@ import {
   FolderDown,
   FolderOpen,
   AlertTriangle,
-  FileArchive,
   Search,
   Loader2,
   Globe,
@@ -154,27 +153,31 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
     }
   };
 
+  // Only the newest search may fill the list; an older, slower one is dropped.
+  const searchSeq = useRef(0);
   const searchOnline = async (query: string) => {
+    const seq = ++searchSeq.current;
     setIsSearching(true);
     try {
-      setOnlineResults(
-        await workshopService.searchProjects(query, "modpack", [...gameVersions].join(",") || undefined, undefined, 0, 30, {
-          categories: [...picked],
-          sort,
-        }),
-      );
+      const found = await workshopService.searchProjects(query, "modpack", [...gameVersions].join(",") || undefined, undefined, 0, 30, {
+        categories: [...picked],
+        sort,
+      });
+      if (seq === searchSeq.current) setOnlineResults(found);
     } catch (err) {
-      toast(t.errors.onlineSearchFailed(toUserMessage(err)), "error");
+      if (seq === searchSeq.current) toast(t.errors.onlineSearchFailed(toUserMessage(err)), "error");
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeq.current) setIsSearching(false);
     }
   };
 
-  // Search when the online source opens and whenever a filter changes.
+  // Search when the online source opens and whenever the text or a filter changes (typing waits a moment).
   useEffect(() => {
-    if (isOpen && source === "online") void searchOnline(onlineQuery);
+    if (!isOpen || source !== "online") return;
+    const id = window.setTimeout(() => void searchOnline(onlineQuery), 300);
+    return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, source, sort, gameVersions, picked]);
+  }, [isOpen, source, sort, gameVersions, picked, onlineQuery]);
 
   useEffect(() => {
     if (!isOpen || source !== "online" || categories.length > 0) return;
@@ -242,7 +245,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
     try {
       const res =
         source === "online" && selectedProject
-          ? await modpackService.importModrinthModpack(selectedProject.id, customName.trim() || undefined, selectedVersion?.id, importId)
+          ? await modpackService.importModrinthModpack(selectedProject.id, customName.trim() || undefined, selectedVersion?.id, importId, selectedProject.icon_url)
           : await modpackService.importModpack(packFilePath.trim(), customName.trim() || undefined, importId, large);
 
       dispatchJob({ type: "succeeded", result: res });
@@ -460,24 +463,6 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
                     )}
                   </div>
                 )}
-                <div className="mx-auto w-full max-w-xl space-y-1 rounded-xl border border-white/5 bg-black/20 p-3 text-2xs leading-relaxed text-slate-400">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-300">
-                    <FileArchive className="h-3.5 w-3.5 text-brand-light" />
-                    <span>{t.importPack.formatEngine}</span>
-                  </div>
-                  <p>
-                    • <strong className="text-slate-200">.mrpack</strong>
-                    {t.importPack.mrpackNote}
-                  </p>
-                  <p>
-                    • <strong className="text-slate-200">.zip</strong>
-                    {t.importPack.zipNote}
-                  </p>
-                  <p>
-                    • <strong className="text-slate-200">PCL / Prism Launcher</strong>
-                    {t.importPack.launcherNote}
-                  </p>
-                </div>
               </motion.div>
             ) : (
               <motion.div

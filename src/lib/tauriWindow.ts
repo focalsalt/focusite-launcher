@@ -91,18 +91,6 @@ export async function isWindowMaximized(): Promise<boolean> {
 }
 
 /**
- * Starts window dragging on mouse down.
- */
-export async function startDragging(): Promise<void> {
-  try {
-    const win = getCurrentWindow();
-    await win.startDragging();
-  } catch (err) {
-    console.warn("Tauri window startDragging error:", err);
-  }
-}
-
-/**
  * Reveals the current window (created hidden) and focuses it.
  */
 export async function revealCurrentWindow(): Promise<void> {

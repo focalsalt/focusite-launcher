@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { transport } from "./transport";
+import { emit } from "@tauri-apps/api/event";
 import { accentTokens } from "@/lib/accent";
 
 /** A theme pack from `<app data>\themes`: only `--fc-*` design tokens, no CSS. */
@@ -104,7 +104,7 @@ export const themeService = {
     if (cached) applyTokens(effectiveTokens(cached));
   },
 
-  listThemes: (): Promise<ThemePack[]> => invoke<ThemePack[]>("list_themes"),
+  listThemes: (): Promise<ThemePack[]> => transport.call<ThemePack[]>("list_themes"),
 
   /** Switching packs drops the accent; re-applying the same pack keeps it. */
   applyTheme: (pack: ThemePack): void => {
@@ -127,7 +127,7 @@ export const themeService = {
     );
     const cached = readCached();
     const tokens = { ...base, ...(cached ? effectiveTokens(cached) : {}) };
-    return invoke("export_theme_pack", { destPath, jsonContent: JSON.stringify({ name, tokens }) });
+    return transport.call("export_theme_pack", { destPath, jsonContent: JSON.stringify({ name, tokens }) });
   },
 
   /** Back to the built-in defaults (the stylesheet values), whatever is on disk. */
@@ -137,9 +137,9 @@ export const themeService = {
 
   /** Validates and saves a pack file into the themes folder. */
   importThemeJson: (jsonContent: string): Promise<ThemePack> =>
-    invoke<ThemePack>("import_theme_pack", { jsonContent }),
+    transport.call<ThemePack>("import_theme_pack", { jsonContent }),
 
-  openThemesDir: (): Promise<void> => invoke("open_themes_dir"),
+  openThemesDir: (): Promise<void> => transport.call("open_themes_dir"),
 
   /** Re-reads the active pack from disk so edits to the file show up on the next start. */
   refreshActiveFromDisk: async (): Promise<void> => {
@@ -157,10 +157,10 @@ export const themeService = {
     });
 
     // Other windows (log, workshop) follow theme changes.
-    const unlistenPromise = listen<ActiveTheme>("focusite:theme-updated", (event) => {
-      if (!event.payload) return;
-      writeCached(event.payload);
-      applyTokens(effectiveTokens(event.payload));
+    const unlistenPromise = transport.listen<ActiveTheme>("focusite:theme-updated", (payload) => {
+      if (!payload) return;
+      writeCached(payload);
+      applyTokens(effectiveTokens(payload));
     });
 
     // Ctrl+Shift+R: emergency reset to the built-in theme.

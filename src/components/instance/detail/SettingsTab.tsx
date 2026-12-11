@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { Coffee, Cpu, FolderOpen, MonitorSmartphone, RotateCcw, Terminal, Trash2 } from "lucide-react";
+import { Coffee, Cpu, FolderOpen, Info, MonitorSmartphone, RotateCcw, Terminal, Trash2, X } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -82,6 +82,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }, [instance.id, instance.windowWidth, instance.windowHeight]);
 
   // Both fields empty clears the size (the game picks its default); otherwise both are required.
+  const [descInput, setDescInput] = useState<string>(instance.description ?? "");
+  useEffect(() => setDescInput(instance.description ?? ""), [instance.id, instance.description]);
+
+  const saveDescription = async () => {
+    try {
+      const updated = await instanceService.updateInstanceSettings(instance.id, { description: descInput });
+      onInstanceUpdated?.(updated);
+      toast(t.instSettings.descUpdated, "success");
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    }
+  };
+
   const saveWindowSize = async () => {
     const w = winW.trim();
     const h = winH.trim();
@@ -173,6 +186,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       {section === "general" ? (
         <>
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-8 lg:grid-cols-2">
       {/* 1. Memory */}
       <section className="space-y-3">
         <SectionHeading
@@ -203,8 +217,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       </section>
 
-      {divider}
-
       {/* 3.5 Default game window size */}
       <section className="space-y-3">
         <SectionHeading
@@ -223,7 +235,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             aria-label={t.instSettings.windowWidth}
             className="h-9 w-32 border-white/10 bg-black/30 font-mono text-xs"
           />
-          <span className="text-xs text-slate-400">×</span>
+          <X className="h-3 w-3 text-slate-400" aria-hidden />
           <Input
             type="number"
             min={1}
@@ -245,8 +257,38 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <p className="text-2xs text-slate-400">{t.instSettings.windowNote}</p>
       </section>
 
+      {/* Description, shown as a hover tip in the instance header */}
+      <section className="space-y-3 lg:col-span-2">
+        <SectionHeading
+          icon={<Info className="h-4 w-4 text-brand-light" />}
+          title={t.instSettings.descTitle}
+          description={t.instSettings.descDesc}
+        />
+        <div className="flex items-start gap-2 pt-1">
+          <textarea
+            rows={2}
+            maxLength={500}
+            value={descInput}
+            onChange={(e) => setDescInput(e.target.value)}
+            placeholder={t.instSettings.descPlaceholder}
+            aria-label={t.instSettings.descTitle}
+            className="w-full resize-y rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-brand/50"
+          />
+          <Button
+            size="sm"
+            onClick={saveDescription}
+            disabled={descInput.trim() === (instance.description ?? "")}
+            className="h-9 shrink-0 bg-brand px-4 text-xs text-on-solid hover:bg-brand-hover"
+          >
+            {t.common.save}
+          </Button>
+        </div>
+      </section>
+      </div>
+
       {divider}
 
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-8 lg:grid-cols-2">
       {/* 4. Live log window */}
       <section className="space-y-3">
         <SectionHeading
@@ -262,8 +304,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <Switch checked={showLogOnLaunch} onCheckedChange={handleToggleShowLog} />
         </div>
       </section>
-
-      {divider}
 
       {/* 5. Danger zone */}
       <section className="space-y-4 rounded-2xl border border-danger-500/20 bg-danger-950/10 p-5">
@@ -282,6 +322,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <span>{t.instSettings.deleteThis}</span>
         </Button>
       </section>
+      </div>
         </>
       ) : (
         <>
@@ -360,33 +401,36 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
       {divider}
 
-      {/* 3. Extra JVM arguments */}
-      <section className="space-y-3">
-        <SectionHeading
-          icon={<Terminal className="h-4 w-4 text-brand-light" />}
-          title={t.instSettings.jvmTitle}
-          description={t.instSettings.jvmHint}
-        />
-        <div className="flex gap-2 pt-1">
-          <Input
-            value={customJvmArgsInput}
-            onChange={(e) => setCustomJvmArgsInput(e.target.value)}
-            placeholder={t.instSettings.jvmPlaceholder}
-            className="h-9 border-white/10 bg-black/30 font-mono text-xs"
-          />
-          <Button
-            size="sm"
-            onClick={saveJvmArgs}
-            className="h-9 shrink-0 bg-brand px-4 text-xs text-on-solid hover:bg-brand-hover"
-          >
-            {t.common.save}
-          </Button>
-        </div>
-      </section>
-
-      {divider}
-
-      <LaunchOptionsSections instance={instance} onInstanceUpdated={onInstanceUpdated} />
+      <LaunchOptionsSections
+        instance={instance}
+        onInstanceUpdated={onInstanceUpdated}
+        jvmArgs={
+          <section className="space-y-3">
+            <SectionHeading
+              icon={<Terminal className="h-4 w-4 text-brand-light" />}
+              title={t.instSettings.jvmTitle}
+              description={t.instSettings.jvmHint}
+            />
+            <div className="flex items-start gap-2 pt-1">
+              <textarea
+ value={customJvmArgsInput}
+ onChange={(e) => setCustomJvmArgsInput(e.target.value)}
+ placeholder={t.instSettings.jvmPlaceholder}
+ rows={3}
+ spellCheck={false}
+ className="w-full resize-y rounded-xl border border-white/10 bg-black/30 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-400"
+ />
+              <Button
+                size="sm"
+                onClick={saveJvmArgs}
+                className="h-9 shrink-0 bg-brand px-4 text-xs text-on-solid hover:bg-brand-hover"
+              >
+                {t.common.save}
+              </Button>
+            </div>
+          </section>
+        }
+      />
         </>
       )}
     </motion.div>

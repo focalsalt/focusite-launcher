@@ -33,14 +33,13 @@ chrono.workspace = true
 uuid.workspace = true
 dotenvy.workspace = true
 reqwest.workspace = true
-# Folder watching for the instance lists (see docs/plans/16).
+# Folder watching for the instance lists (see focal-docs/plans/16-instance_files_refresh.md).
 notify = "8"
 notify-debouncer-mini = "0.6"
 
 # Internal workspace crates
 focusite-core = { path = "../crates/focusite-core" }
 focusite-auth = { path = "../crates/focusite-auth" }
-focusite-cas = { path = "../crates/focusite-cas" }
 focusite-download = { path = "../crates/focusite-download" }
 focusite-diagnostic = { path = "../crates/focusite-diagnostic" }
 focusite-p2p = { path = "../crates/focusite-p2p" }

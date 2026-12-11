@@ -251,7 +251,7 @@ pub async fn import_focusite_zip(
         .map_err(|e| if session.is_cancelled() { CANCELLED_MESSAGE.to_string() } else { format!("E_EXPORT_UNPACK_FAILED: {}", e) })?;
 
         // Identity and play statistics are new; everything the user tuned carries over.
-        let mut cfg = new_instance_config(&instance_id, &name, &src_cfg.version, &src_cfg.loader, src_cfg.loader_version.clone());
+        let mut cfg = new_instance_config(&instance_id, &name, &src_cfg.version, &src_cfg.loader, src_cfg.loader_version.clone(), &super::settings::instance_defaults());
         overlay_settings(&mut cfg, &src_cfg);
         cfg.is_favorite = false;
         let mut imported = vec!["overrides".to_string()];

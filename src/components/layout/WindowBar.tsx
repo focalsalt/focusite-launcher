@@ -4,7 +4,6 @@ import {
   closeWindow,
   isWindowMaximized,
   minimizeWindow,
-  startDragging,
   toggleMaximizeWindow,
 } from "@/lib/tauriWindow";
 import { useAppVersion } from "@/lib/useAppVersion";
@@ -16,6 +15,8 @@ interface WindowBarProps {
   title?: string;
   badge?: string | null;
   showIcon?: boolean;
+  /** Controls placed after the title; they take clicks instead of dragging the window. */
+  slot?: React.ReactNode;
 }
 
 export const WindowBar: React.FC<WindowBarProps> = ({
@@ -23,6 +24,7 @@ export const WindowBar: React.FC<WindowBarProps> = ({
   title,
   badge,
   showIcon = true,
+  slot,
 }) => {
   const { t } = useI18n();
   const [maximized, setMaximized] = useState<boolean>(false);
@@ -48,25 +50,15 @@ export const WindowBar: React.FC<WindowBarProps> = ({
     setMaximized(state);
   };
 
-  const handleDragMouseDown = (e: React.MouseEvent) => {
-    if (e.button === 0) {
-      startDragging();
-    }
-  };
-
+  // Dragging and double-click maximize come from `data-tauri-drag-region` alone; a second JS
+  // startDragging() call on top of it made the window stick until the button was released.
   return (
     <header
       data-tauri-drag-region
-      onMouseDown={handleDragMouseDown}
-      onDoubleClick={handleToggleMaximize}
       className="relative z-[100] flex h-9 w-full select-none items-center justify-between border-b border-white/10 bg-slate-950 px-3 text-xs font-medium text-slate-300"
     >
       {/* Left: App Brand & Enlarged Custom SVG Icon (24px / h-6 w-6) */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleDragMouseDown}
-        className="flex items-center gap-2.5 cursor-default"
-      >
+      <div data-tauri-drag-region className="flex items-center gap-2.5 cursor-default">
         {showIcon && (
           <img
             src="/focusite-icon.svg"
@@ -84,12 +76,14 @@ export const WindowBar: React.FC<WindowBarProps> = ({
         )}
       </div>
 
+      {slot && (
+        <div className="ml-3 flex items-center" onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          {slot}
+        </div>
+      )}
+
       {/* Center Drag Area */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleDragMouseDown}
-        className="flex-1 h-full cursor-default"
-      />
+      <div data-tauri-drag-region className="flex-1 h-full cursor-default" />
 
       {/* Right: Window Controls */}
       <div

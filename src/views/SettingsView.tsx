@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { slideVariants } from "@/lib/motion";
 import type { SettingsSubNav } from "@/types/navigation";
 import {
+  Download,
   DownloadCloud,
   ShieldCheck,
   Info,
@@ -25,22 +26,23 @@ import {
   Newspaper,
   Package,
   Send,
+  Server,
+  FolderSearch,
   SlidersHorizontal,
 } from "lucide-react";
-import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { settingsService } from "@/services/settingsService";
+import { modpackService } from "@/services/modpackService";
 import { useI18n } from "@/i18n";
 import { themeService, ThemePack, DEFAULT_THEME_ID } from "@/services/themeService";
 import { ThemeSwatches } from "@/components/settings/ThemeSwatches";
-import { ThemeCustomizer } from "@/components/settings/ThemeCustomizer";
 import { InstanceDefaultsForm } from "@/components/settings/InstanceDefaultsForm";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { updaterService, UpdateCheckResult } from "@/services/updaterService";
-import { REPLAY_ONBOARDING_EVENT } from "@/components/onboarding/OnboardingGuide";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useAppVersion } from "@/lib/useAppVersion";
@@ -60,6 +62,9 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
   const [campLocation, setCampLocation] = useState<boolean>(false);
   const [curseforgeApiKey, setCurseforgeApiKey] = useState<string>("");
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
+  // True when imports have a key from any source, including the environment or the build.
+  const [keyConfigured, setKeyConfigured] = useState<boolean>(false);
+  const refreshKeyConfigured = () => modpackService.curseforgeKeyConfigured().then(setKeyConfigured).catch(() => {});
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Theme packs live in <app data>\themes; the active one is remembered by id.
@@ -80,6 +85,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
         setEnableBmclapi(cfg.enableBmclapiMirror);
         setCampLocation(cfg.locationEnabled === true);
         setCurseforgeApiKey(cfg.curseforgeApiKey || "");
+        void refreshKeyConfigured();
         setIsLoading(false);
       })
       .catch((err) => {
@@ -135,6 +141,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
     e.preventDefault();
     try {
       await settingsService.updateSettings({ curseforgeApiKey: curseforgeApiKey.trim() || null });
+      void refreshKeyConfigured();
       toast(t.settings.saved, "success");
     } catch (err) {
       console.error("Failed to save CurseForge API Key:", err);
@@ -181,6 +188,21 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
     }
   };
 
+  const handleExportTheme = async () => {
+    const id = activeThemeId;
+    try {
+      const path = await saveFileDialog({
+        defaultPath: `${id}.focusite-theme.json`,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!path) return;
+      await themeService.exportTheme(path, themes.find((p) => p.id === id)?.name ?? id);
+      toast(t.settings.themeExported, "success");
+    } catch (err) {
+      toast(toUserMessage(err), "error");
+    }
+  };
+
   const handleCheckUpdates = async () => {
     setIsCheckingUpdate(true);
     try {
@@ -224,6 +246,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
       >
       {subNav === "general" ? (
         <>
+      <div className="grid grid-cols-1 items-start gap-x-8 gap-y-8 lg:grid-cols-2">
       {/* 1. Language */}
       <SettingsSection icon={<Languages className="h-4 w-4 text-brand-light" />} title={t.settings.language} description={t.settings.languageDesc}>
         <div className="max-w-xs">
@@ -242,18 +265,6 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
         </div>
       </SettingsSection>
 
-      <Divider />
-
-      <SettingsSection icon={<Sparkles className="h-4 w-4 text-brand-light" />} title={t.settings.guide} description={t.settings.guideDesc}>
-        <div>
-          <Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new Event(REPLAY_ONBOARDING_EVENT))} className="h-8 gap-1 border-white/10 text-xs text-slate-200 hover:text-white">
-            <RotateCcw className="h-3.5 w-3.5" /> {t.settings.replayGuide}
-          </Button>
-        </div>
-      </SettingsSection>
-
-      <Divider />
-
       {/* 2. Appearance: theme packs from the themes folder */}
       <SettingsSection
         icon={<Palette className="h-4 w-4 text-brand-light" />}
@@ -266,44 +277,43 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
           </>
         }
       >
-        <div>
-          <Select value={activeThemeId} onValueChange={handleSelectTheme}>
-            <SelectTrigger>
-              <SelectValue>{themes.find((p) => p.id === activeThemeId)?.name ?? activeThemeId}</SelectValue>
-            </SelectTrigger>
-            <SelectContent className="max-h-64">
-              {themes.map((pack) => (
-                <SelectItem key={pack.id} value={pack.id} extraRight={<ThemeSwatches pack={pack} />}>
-                  {pack.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <ThemeCustomizer
-          themeId={activeThemeId}
-          themeName={themes.find((p) => p.id === activeThemeId)?.name ?? activeThemeId}
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportThemeFile} className="hidden" />
-            <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
-              <Upload className="h-3.5 w-3.5" /> {t.settings.importTheme}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void themeService.openThemesDir()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
-              <FolderOpen className="h-3.5 w-3.5" /> {t.settings.openThemesFolder}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void loadThemes()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
-              <RefreshCw className="h-3.5 w-3.5" /> {t.settings.reloadThemes}
-            </Button>
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <Select value={activeThemeId} onValueChange={handleSelectTheme}>
+              <SelectTrigger>
+                <SelectValue>{themes.find((p) => p.id === activeThemeId)?.name ?? activeThemeId}</SelectValue>
+              </SelectTrigger>
+              <SelectContent className="max-h-64">
+                {themes.map((pack) => (
+                  <SelectItem key={pack.id} value={pack.id} extraRight={<ThemeSwatches pack={pack} />}>
+                    {pack.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleResetTheme} className="h-8 text-xs gap-1 text-slate-400 hover:text-danger-400">
+          <Button variant="ghost" size="sm" onClick={handleResetTheme} className="h-9 shrink-0 gap-1 text-xs text-slate-400 hover:text-danger-400">
             <RotateCcw className="h-3.5 w-3.5" /> {t.settings.restoreDefaultTheme}
           </Button>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={fileInputRef} type="file" accept=".json" onChange={handleImportThemeFile} className="hidden" />
+          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
+            <Upload className="h-3.5 w-3.5" /> {t.settings.importTheme}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void themeService.openThemesDir()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
+            <FolderOpen className="h-3.5 w-3.5" /> {t.settings.openThemesFolder}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void loadThemes()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
+            <RefreshCw className="h-3.5 w-3.5" /> {t.settings.reloadThemes}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void handleExportTheme()} className="h-8 text-xs gap-1 border-white/10 text-slate-300 hover:text-white">
+            <Download className="h-3.5 w-3.5" /> {t.settings.exportTheme}
+          </Button>
+        </div>
       </SettingsSection>
+      </div>
 
       <Divider />
 
@@ -418,7 +428,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
       <PrivacyCard
         icon={<Key className="h-4 w-4" />}
         title={t.settings.integrations}
-        status={{ on: !!curseforgeApiKey.trim(), label: curseforgeApiKey.trim() ? t.privacy.keySet : t.privacy.keyUnset }}
+        status={{ on: keyConfigured, label: keyConfigured ? t.privacy.keySet : t.privacy.keyUnset }}
         access={t.privacy.keyAccess}
         sent={t.privacy.keySent}
         risk={t.privacy.keyRisk}
@@ -447,6 +457,9 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
             </Button>
           </div>
           <p className="text-2xs leading-relaxed text-slate-400">{t.settings.keyDesc}</p>
+          {keyConfigured && !curseforgeApiKey.trim() && (
+            <p className="text-2xs leading-relaxed text-slate-400">{t.settings.keyOtherSource}</p>
+          )}
         </form>
       </PrivacyCard>
 
@@ -474,6 +487,22 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
         access={t.privacy.workshopAccess}
         sent={t.privacy.workshopSent}
         risk={t.privacy.workshopRisk}
+      />
+
+      <PrivacyCard
+        icon={<Server className="h-4 w-4" />}
+        title={t.privacy.serversTitle}
+        access={t.privacy.serversAccess}
+        sent={t.privacy.serversSent}
+        risk={t.privacy.serversRisk}
+      />
+
+      <PrivacyCard
+        icon={<FolderSearch className="h-4 w-4" />}
+        title={t.privacy.downloadsTitle}
+        access={t.privacy.downloadsAccess}
+        sent={t.privacy.downloadsSent}
+        risk={t.privacy.downloadsRisk}
       />
 
       <PrivacyCard

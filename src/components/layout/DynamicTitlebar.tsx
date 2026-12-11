@@ -1,6 +1,7 @@
 import { setInstanceSearch, useInstanceSearch } from "@/lib/instanceSearch";
 import React from "react";
-import { Search, Plus, FolderDown } from "lucide-react";
+import { Search, Plus, FolderDown, Sparkles } from "lucide-react";
+import { REPLAY_ONBOARDING_EVENT } from "@/components/onboarding/OnboardingGuide";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -129,9 +130,19 @@ export const DynamicTitlebar: React.FC<DynamicTitlebarProps> = ({
       {/* 5. 全域設定：Title(靠左) */}
       {currentView === "settings" && (
         <>
-          <h2 className="text-lg font-bold tracking-tight text-slate-100">
-            {t.shell.globalSettings}
-          </h2>
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-bold tracking-tight text-slate-100">
+              {t.shell.globalSettings}
+            </h2>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.dispatchEvent(new Event(REPLAY_ONBOARDING_EVENT))}
+              className="h-8 gap-1 rounded-lg border-white/10 text-xs text-slate-200 hover:text-white"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-brand-light" /> {t.settings.replayGuide}
+            </Button>
+          </div>
           <SubNav
             active={settingsNav}
             onChange={(nav) => onSettingsNavChange?.(nav)}

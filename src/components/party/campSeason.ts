@@ -1,4 +1,4 @@
-/** Which kind of camp today calls for (docs/plans/4.camp_seasons.md): lunar season, climate, latitude and holidays. */
+/** Which kind of camp today calls for (focal-docs/plans/04-camp_seasons.md): lunar season, climate, latitude and holidays. */
 
 export type Season = "spring" | "summer" | "autumn" | "winter";
 export type CampCategory = Season | "halloween" | "desert" | "semiArid" | "equator";

@@ -1,5 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { transport } from "./transport";
 import { instanceService } from "@/services/instanceService";
 import { p2pService } from "@/services/p2pService";
 import { partyService, type ShareSpec } from "@/services/partyService";
@@ -46,7 +45,7 @@ export const initWorldSharing = (): (() => void) => {
       const running = await instanceService.getRunningInstances();
       const instanceId = running[0]?.instance_id;
       if (!instanceId) return;
-      const spec = await invoke<ShareSpec>("instance_share_spec", { instanceId });
+      const spec = await transport.call<ShareSpec>("instance_share_spec", { instanceId });
       if (port !== null && !partyService.getSnapshot().shares.some((x) => x.by === party.self)) partyService.share(spec, port, instanceId);
     } catch (e) {
       console.warn("Could not share the world:", e);
@@ -67,8 +66,8 @@ export const initWorldSharing = (): (() => void) => {
     }
     void sync();
   });
-  const unlisten = listen<number | null>("lan-world", (event) => {
-    port = event.payload;
+  const unlisten = transport.listen<number | null>("lan-world", (payload) => {
+    port = payload;
     void sync();
   });
 

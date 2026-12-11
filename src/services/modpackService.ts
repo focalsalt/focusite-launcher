@@ -1,8 +1,6 @@
 //! Modpack import / instance export service communicating with Tauri IPC or simulating in development.
 
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { isTauri } from "@/lib/tauri";
+import { isDesktop, transport } from "./transport";
 
 export interface MissingModItem {
   projectId: number;
@@ -45,6 +43,16 @@ export interface PackInspection {
   large?: boolean;
 }
 
+/** A file in the Downloads folder that fits one missing file. */
+export interface DownloadMatch {
+  /** Position in the list that was sent. */
+  index: number;
+  sourcePath: string;
+  sourceName: string;
+  /** Content matched the pack's hash; false means only the file name matched. */
+  verified: boolean;
+}
+
 /** Progress of a running import or export. */
 export interface JobProgress {
   jobId: string;
@@ -55,6 +63,8 @@ export interface JobProgress {
   speedBytesPerSec: number;
   /** Attempt number while a file is being retried. */
   retry?: number | null;
+  /** Progress per file kind while files are fetched. */
+  groups?: { key: string; done: number; total: number }[];
 }
 
 export interface ExportEntry {
@@ -80,76 +90,68 @@ export function listenJobProgress(
   event: string,
   jobId: string,
   onProgress: (p: JobProgress) => void,
-): Promise<UnlistenFn> {
-  if (!isTauri()) return Promise.resolve(() => {});
-  return listen<JobProgress>(event, (e) => {
-    if (e.payload.jobId === jobId) onProgress(e.payload);
+): Promise<() => void> {
+  return transport.listen<JobProgress>(event, (p) => {
+    if (p.jobId === jobId) onProgress(p);
   });
 }
 
-export const modpackService = {
-  async importModpack(packPath: string, customName?: string, importId?: string, allowLarge?: boolean): Promise<ModpackImportResult> {
-    if (isTauri()) {
-      return await invoke<ModpackImportResult>("import_modpack", {
-        packPath,
-        customName: customName || null,
-        importId: importId ?? null,
-        allowLarge: allowLarge ?? null,
-      });
-    }
+const { call } = transport;
 
-    throw new Error("Modpack import is only available in the desktop app");
-  },
+export const modpackService = {
+  importModpack: (packPath: string, customName?: string, importId?: string, allowLarge?: boolean) =>
+    call<ModpackImportResult>("import_modpack", {
+      packPath,
+      customName: customName || null,
+      importId: importId ?? null,
+      allowLarge: allowLarge ?? null,
+    }),
 
   /** Downloads the chosen release of a Modrinth modpack project and imports it. */
-  async importModrinthModpack(
+  importModrinthModpack: (
     projectId: string,
     customName?: string,
     versionId?: string,
     importId?: string,
-  ): Promise<ModpackImportResult> {
-    if (isTauri()) {
-      return await invoke<ModpackImportResult>("import_modrinth_modpack", {
-        projectId,
-        customName: customName || null,
-        versionId: versionId || null,
-        importId: importId ?? null,
-      });
-    }
-    throw new Error("Online modpack import is only available in the desktop app");
-  },
+    /** The project's icon, used when the pack file has none. */
+    iconUrl?: string,
+  ) =>
+    call<ModpackImportResult>("import_modrinth_modpack", {
+      projectId,
+      customName: customName || null,
+      versionId: versionId || null,
+      importId: importId ?? null,
+      iconUrl: iconUrl || null,
+    }),
 
   /** Reads a pack file or instance folder without importing it. */
-  async inspectModpackFile(packPath: string, customName?: string): Promise<PackInspection> {
-    return await invoke<PackInspection>("inspect_modpack_file", { packPath, customName: customName || null });
-  },
+  inspectModpackFile: (packPath: string, customName?: string) =>
+    call<PackInspection>("inspect_modpack_file", { packPath, customName: customName || null }),
 
   /** Stops a running import or export; unknown ids are ignored. */
-  async cancelJob(jobId: string): Promise<void> {
-    if (isTauri()) await invoke("cancel_job", { jobId });
-  },
+  cancelJob: (jobId: string) => call<void>("cancel_job", { jobId }),
 
   /** Tries the files an import could not fetch again; resolves to the ones that still fail. */
-  async retryPackDownloads(instanceId: string, importId?: string): Promise<MissingModItem[]> {
-    return await invoke<MissingModItem[]>("retry_pack_downloads", { instanceId, importId: importId ?? null });
-  },
+  retryPackDownloads: (instanceId: string, importId?: string) =>
+    call<MissingModItem[]>("retry_pack_downloads", { instanceId, importId: importId ?? null }),
 
-  async rescanMissingMods(
-    instanceId: string,
-    missingMods: MissingModItem[]
-  ): Promise<MissingModItem[]> {
-    if (isTauri()) {
-      return await invoke<MissingModItem[]>("rescan_instance_missing_mods", {
-        instanceId,
-        missingMods,
-      });
-    }
-    return missingMods;
-  },
+  rescanMissingMods: (instanceId: string, missingMods: MissingModItem[]) =>
+    call<MissingModItem[]>("rescan_instance_missing_mods", { instanceId, missingMods }),
+
+  /** Whether imports can use a CurseForge key from any source (saved, environment or build). */
+  curseforgeKeyConfigured: () => call<boolean>("curseforge_key_configured"),
+
+  /** Looks for the missing files in the Downloads folder (hash first, file name otherwise). */
+  findMissingInDownloads: (instanceId: string, missingMods: MissingModItem[]) =>
+    call<DownloadMatch[]>("find_missing_in_downloads", { instanceId, missingMods }),
+
+  /** Copies the confirmed Downloads files into the instance; resolves to how many were copied. */
+  adoptDownloadedFiles: (instanceId: string, files: { item: MissingModItem; sourcePath: string }[]) =>
+    call<number>("adopt_downloaded_files", { instanceId, files }),
 
   async openExternalUrls(urls: string[]): Promise<void> {
-    if (isTauri()) {
-      await invoke("open_external_urls", { urls });
+    if (isDesktop()) {
+      await call("open_external_urls", { urls });
     } else {
       for (const url of urls) {
         window.open(url, "_blank");
@@ -158,17 +160,15 @@ export const modpackService = {
   },
 
   /** Lists a folder of the game directory (`subPath` empty = the top level). */
-  async listExportEntries(instanceId: string, subPath?: string): Promise<ExportEntry[]> {
-    return await invoke<ExportEntry[]>("list_export_entries", { instanceId, subPath: subPath ?? null });
-  },
+  listExportEntries: (instanceId: string, subPath?: string) =>
+    call<ExportEntry[]>("list_export_entries", { instanceId, subPath: subPath ?? null }),
 
   /** Packs an instance into a `.zip`; resolves to the written path. */
-  async exportInstance(instanceId: string, destPath: string, include: string[], exportId?: string): Promise<string> {
-    return await invoke<string>("export_instance", {
+  exportInstance: (instanceId: string, destPath: string, include: string[], exportId?: string) =>
+    call<string>("export_instance", {
       instanceId,
       destPath,
       options: { include },
       exportId: exportId ?? null,
-    });
-  },
+    }),
 };

@@ -34,6 +34,16 @@ pub struct ProgressPayload {
     pub speed_bytes_per_sec: u64,
     /// Set while a file is being retried: the attempt number.
     pub retry: Option<u32>,
+    /// Per file kind progress (mods, resource packs, ...); empty when the step has no kinds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupProgress>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupProgress {
+    pub key: &'static str,
+    pub done: u64,
+    pub total: u64,
 }
 
 /// Unregisters the cancel flag when the last clone of a session is dropped.
@@ -81,6 +91,11 @@ impl JobSession {
     }
 
     pub fn emit_full(&self, step: &str, message: impl Into<String>, current: u64, total: u64, speed: u64, retry: Option<u32>) {
+        self.emit_groups(step, message, current, total, speed, retry, Vec::new());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn emit_groups(&self, step: &str, message: impl Into<String>, current: u64, total: u64, speed: u64, retry: Option<u32>, groups: Vec<GroupProgress>) {
         if let Some(emit) = &self.emitter {
             emit(ProgressPayload {
                 job_id: self.id.clone(),
@@ -90,6 +105,7 @@ impl JobSession {
                 total,
                 speed_bytes_per_sec: speed,
                 retry,
+                groups,
             });
         }
     }

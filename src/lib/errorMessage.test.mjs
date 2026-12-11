@@ -7,6 +7,9 @@ import { enUS } from "../i18n/locales/en-US.ts";
 let language = "zh-TW";
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => language } });
 
+/** A failed-step message gets the retry hint appended after its closing period. */
+const withRetryHint = (message) => `${message.replace(/\.$/, "")}. ${enUS.errorText.retryHint}`;
+
 test("recognises the cancel code", () => {
   assert.equal(isCancelled("E_CANCELLED"), true);
   assert.equal(isCancelled(new Error("network down")), false);
@@ -30,9 +33,9 @@ test("translates backend codes, preferring the innermost one", () => {
 test("explains a failed step by its cause when the cause is known", () => {
   language = "en-US";
   assert.equal(toUserMessage("E_PREPARE_FAILED: error sending request"), enUS.errorText.network);
-  assert.equal(toUserMessage("E_SPAWN_FAILED: boom"), enUS.errorCodes.E_SPAWN_FAILED);
+  assert.equal(toUserMessage("E_SPAWN_FAILED: boom"), withRetryHint(enUS.errorCodes.E_SPAWN_FAILED));
   language = "zh-TW";
-  assert.equal(toUserMessage("E_PREPARE_FAILED: 找不到版本"), "準備遊戲檔案失敗：找不到版本");
+  assert.equal(toUserMessage("E_PREPARE_FAILED: 找不到版本"), "準備遊戲檔案失敗：找不到版本。請再試一次；仍然失敗，請到日誌查看原因。");
 });
 
 test("every code the backend returns has a message", () => {
@@ -50,7 +53,7 @@ test("keeps data details and reads the full-width colon of ctx()", () => {
   language = "en-US";
   assert.equal(toUserMessage("E_VERSION_NOT_FOUND: 1.99"), `${enUS.errorCodes.E_VERSION_NOT_FOUND}: 1.99`);
   assert.equal(toUserMessage("E_CONNECTION：error sending request"), enUS.errorText.network);
-  assert.equal(toUserMessage("E_FILE_STORE_FAILED：boom"), enUS.errorCodes.E_FILE_STORE_FAILED);
+  assert.equal(toUserMessage("E_FILE_STORE_FAILED：boom"), withRetryHint(enUS.errorCodes.E_FILE_STORE_FAILED));
 });
 
 test("shows backend Chinese text only in the Chinese UI", () => {

@@ -18,7 +18,7 @@ fn resolve_servers_dat_path(instance_id: &str) -> Result<PathBuf, String> {
 }
 
 #[command]
-pub fn read_instance_servers_cmd(instance_id: String) -> Result<Vec<ServerEntry>, String> {
+pub async fn read_instance_servers_cmd(instance_id: String) -> Result<Vec<ServerEntry>, String> {
     let path = resolve_servers_dat_path(&instance_id)?;
     read_servers_dat(&path).map_err(super::ctx("E_SERVERS_READ_FAILED"))
 }
@@ -46,9 +46,9 @@ pub async fn ping_server_cmd(host: String, port: Option<u16>) -> Result<ServerPi
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_server_commands_id_validation() {
-        assert!(read_instance_servers_cmd("../unsafe_id".into()).is_err());
+    #[tokio::test]
+    async fn test_server_commands_id_validation() {
+        assert!(read_instance_servers_cmd("../unsafe_id".into()).await.is_err());
         assert!(save_instance_servers_cmd("../unsafe_id".into(), vec![]).is_err());
     }
 }

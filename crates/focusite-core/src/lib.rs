@@ -3,6 +3,7 @@
 pub mod args;
 pub mod instance;
 pub mod installer;
+pub mod instance_config;
 pub mod instance_path;
 pub mod java;
 pub mod lease;
@@ -11,6 +12,7 @@ pub mod mod_side;
 pub mod process;
 pub mod server;
 pub mod slp;
+pub mod versioned_file;
 pub mod world;
 
 pub use args::{build_launch_arguments, LaunchContext, QuickPlayTarget};

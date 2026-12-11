@@ -18,6 +18,7 @@ import {
 } from "@/services/workshopService";
 import { filtersReducer, initialFilters, initialResults, resultsReducer } from "@/lib/workshopReducers";
 import { InstallPlanConfirmDialog } from "@/components/workshop/InstallPlanConfirmDialog";
+import { SourceSwitch, type WorkshopSourceId } from "@/components/workshop/SourceSwitch";
 import { ProjectRow } from "@/components/workshop/ProjectRow";
 import { ProjectRowSkeleton } from "@/components/workshop/ProjectRowSkeleton";
 import { FilterSidebar } from "@/components/workshop/FilterSidebar";
@@ -65,6 +66,7 @@ export const WorkshopWindow: React.FC = () => {
   // The world a data pack is installed into.
   const [world] = useState<string>(() => readParam("world"));
 
+  const [source, setSource] = useState<WorkshopSourceId>("modrinth");
   const [instance, setInstance] = useState<MinecraftInstance | null>(null);
   const [instanceReady, setInstanceReady] = useState<boolean>(!instanceId);
 
@@ -163,6 +165,12 @@ export const WorkshopWindow: React.FC = () => {
     void runSearch(0);
   }, [instanceReady, runSearch]);
 
+  // Typing searches by itself once the text has rested for a moment.
+  useEffect(() => {
+    const id = window.setTimeout(() => setQuery(queryInput.trim()), 300);
+    return () => window.clearTimeout(id);
+  }, [queryInput]);
+
   const activeId = activeProject?.id;
   const { detail, versions, versionId, setVersionId, isLoading: isLoadingDetail } = useProjectDetail(
     activeId,
@@ -236,7 +244,10 @@ export const WorkshopWindow: React.FC = () => {
 
   return (
     <div className="flex h-screen w-screen flex-col bg-canvas text-slate-100 select-none">
-      <WindowBar title={t.workshopWin.windowTitle(instance?.name || t.workshopWin.unknownInstance, typeName)} />
+      <WindowBar
+        title={t.workshopWin.windowTitle(instance?.name || t.workshopWin.unknownInstance, typeName)}
+        slot={<SourceSwitch value={source} onChange={setSource} />}
+      />
 
       <div className="flex min-h-0 flex-1">
         <FilterSidebar

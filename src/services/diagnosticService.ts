@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { transport } from "./transport";
 
 export interface DiagnosticResult {
   hasCrash: boolean;
@@ -16,7 +16,7 @@ export interface DiagnosticResult {
 
 export const diagnosticService = {
   diagnoseLogContent: async (logContent: string): Promise<DiagnosticResult> => {
-    const res = await invoke<DiagnosticResult>("diagnose_log_content", { logContent });
+    const res = await transport.call<DiagnosticResult>("diagnose_log_content", { logContent });
     return {
       ...res,
       has_crash: res.hasCrash,

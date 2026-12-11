@@ -4,14 +4,14 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Copy, ExternalLink, RefreshCw, AlertCircle, Check } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import { UserAccount } from "@/types/navigation";
 import { useI18n } from "@/i18n";
 import { useDeviceCodeLogin } from "./useDeviceCodeLogin";
 import { LoginSteps } from "./LoginSteps";
+import { DeviceCodePanel } from "./DeviceCodePanel";
 import { cn } from "@/lib/utils";
 
 interface MicrosoftLoginModalProps {
@@ -56,14 +56,12 @@ export const MicrosoftLoginModal: React.FC<MicrosoftLoginModalProps> = ({
     <Dialog open={isOpen} onOpenChange={(open) => !open && !verifying && onClose()} preventBackdropClose>
       <DialogContent
         className="max-w-md border-white/10 bg-slate-900/95 text-slate-100 backdrop-blur-xl"
+        onClose={verifying ? undefined : onClose}
       >
         <DialogHeader>
-          <DialogTitle className="text-lg font-bold text-slate-100">
+          <DialogTitle className="pr-8 text-lg font-bold text-slate-100">
             {t.auth.modalTitle}
           </DialogTitle>
-          <DialogDescription className="text-xs text-slate-400">
-            {t.auth.modalDesc}
-          </DialogDescription>
         </DialogHeader>
 
         {errorMessage ? (
@@ -104,7 +102,7 @@ export const MicrosoftLoginModal: React.FC<MicrosoftLoginModalProps> = ({
         ) : verifying ? (
           <LoginSteps step={loginStep!} />
         ) : (
-          <div className="space-y-5 py-3">
+          <div className="space-y-5 py-1">
             {isStarting && !deviceInfo && (
               <div className="flex flex-col items-center justify-center py-8 space-y-3">
                 <RefreshCw className="h-6 w-6 animate-spin text-brand-light" />
@@ -113,59 +111,14 @@ export const MicrosoftLoginModal: React.FC<MicrosoftLoginModalProps> = ({
             )}
 
             {deviceInfo && (
-              <>
-                <div className="space-y-2 text-center">
-                  <span className="text-xs text-slate-400">{t.auth.copyCode}</span>
-                  <div className="flex items-center justify-center gap-3">
-                    <span className="font-mono text-2xl font-black tracking-widest text-brand-light bg-scrim/50 px-4 py-2 rounded-xl border border-brand-light/30">
-                      {deviceInfo.user_code}
-                    </span>
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      onClick={handleCopyCode}
-                      className="h-10 w-10 border-white/10 bg-white/5 hover:bg-white/10"
-                    >
-                      {isCopied ? (
-                        <Check className="h-4 w-4 text-success-400" />
-                      ) : (
-                        <Copy className="h-4 w-4 text-slate-300" />
-                      )}
-                    </Button>
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-white/5 p-4 space-y-3 text-xs text-slate-300">
-                  <div className="flex items-center justify-between">
-                    <span>{t.auth.step1b}</span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleOpenLink}
-                      className="gap-1.5 h-8 border-white/10 bg-white/5 hover:bg-white/10 text-xs"
-                    >
-                      <span>{t.auth.openPage}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </Button>
-                  </div>
-                  <p className="text-2xs">
-                    {t.auth.verifyEntry(deviceInfo.verification_uri)}
-                  </p>
-                  <p>{t.auth.step2b}</p>
-                </div>
-
-                <div className="flex items-center justify-center gap-2 text-xs pt-1">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-light" />
-                  <span>{pollingStatus}</span>
-                </div>
-              </>
+              <DeviceCodePanel
+                userCode={deviceInfo.user_code}
+                isCopied={isCopied}
+                pollingStatus={pollingStatus}
+                onCopy={handleCopyCode}
+                onOpenPage={handleOpenLink}
+              />
             )}
-
-            <div className="flex justify-center">
-              <Button variant="glass" size="sm" onClick={onClose}>
-                {t.common.cancel}
-              </Button>
-            </div>
           </div>
         )}
       </DialogContent>

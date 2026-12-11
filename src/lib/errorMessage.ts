@@ -31,7 +31,6 @@ const STEP_CODES = new Set<ErrorCode>([
   "E_BACKGROUND_TASK_FAILED",
   "E_BACKUP_FAILED",
   "E_BAD_RESPONSE",
-  "E_CACHE_FAILED",
   "E_CAPE_REMOVE_FAILED",
   "E_CAPE_SET_FAILED",
   "E_CLIENT_DOWNLOAD_FAILED",
@@ -98,6 +97,8 @@ const STEP_CODES = new Set<ErrorCode>([
   "E_MODS_READ_FAILED",
   "E_MOD_DOWNLOAD_FAILED",
   "E_MOD_TOGGLE_FAILED",
+  "E_MOD_UPDATE_FAILED",
+  "E_UPDATE_CHECK_FAILED",
   "E_MOVE_FAILED",
   "E_NEWS_BAD_DATA",
   "E_NEWS_CONNECTION_FAILED",
@@ -157,6 +158,25 @@ const STEP_CODES = new Set<ErrorCode>([
   "E_WORLD_DELETE_FAILED",
   "E_WORLD_RENAME_FAILED",
 ]);
+
+/** Step codes whose cause is a fixed state of the input or the folder: trying again changes nothing. */
+const NO_RETRY_CODES = new Set<ErrorCode>([
+  "E_DATAPACKS_FOLDER_MISSING",
+  "E_DOWNLOAD_URL_INVALID",
+  "E_FILE_KIND_INVALID",
+  "E_FOLDER_NOT_WRITABLE",
+  "E_GAME_FOLDER_INVALID",
+  "E_IMPORT_PACK_JSON_INVALID",
+  "E_IMPORT_VERSION_JSON_INVALID",
+  "E_JAR_NOT_ARCHIVE",
+  "E_JAR_VERSION_JSON_INVALID",
+  "E_LOADER_NO_PROFILE",
+  "E_RTC_PORT_RANGE",
+  "E_TARGET_FOLDER_INVALID",
+  "E_THEME_INVALID",
+]);
+
+const advicePatterns = new Map<string, RegExp>();
 
 /** Codes whose detail is data the user needs (a path, a version, sizes), shown in every language. */
 const DATA_CODES = new Set<ErrorCode>([
@@ -239,7 +259,15 @@ function codeMessage(raw: string, language: SupportedLanguage): string | undefin
   const hit = FRIENDLY.find(([re]) => re.test(detail));
   if (hit) return errorText[hit[1]];
   const readable = language === "zh-TW" && CHINESE.test(detail) && detail.length <= 80;
-  return readable ? `${message}${separator}${detail}` : message;
+  const base = readable ? `${message}${separator}${detail}` : message;
+  // A message that already tells the user what to do needs no retry hint.
+  let advice = advicePatterns.get(language);
+  if (!advice) {
+    advice = new RegExp(errorText.advicePattern, "i");
+    advicePatterns.set(language, advice);
+  }
+  if (NO_RETRY_CODES.has(code) || advice.test(message)) return base;
+  return `${base.replace(/[.。]$/, "")}${language === "zh-TW" ? "。" : ". "}${errorText.retryHint}`;
 }
 
 /**

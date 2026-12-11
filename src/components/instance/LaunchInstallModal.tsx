@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { DownloadCloud, CheckCircle2, Cpu, Package, Layers, FileCode } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ChevronDown, DownloadCloud } from "lucide-react";
 import { listenSafe } from "@/lib/listenSafe";
 import { useI18n } from "@/i18n";
-import { cn } from "@/lib/utils";
 
 export interface InstanceProvisionProgress {
   instance_id: string;
@@ -19,18 +18,15 @@ interface LaunchInstallModalProps {
   activeInstanceId: string | null;
 }
 
-const STEPS: {
-  key: string;
-  labelKey: "stepManifest" | "stepClient" | "stepLibraries" | "stepAssets" | "stepJava" | "stepLoader";
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { key: "manifest", labelKey: "stepManifest", icon: FileCode },
-  { key: "client_jar", labelKey: "stepClient", icon: DownloadCloud },
-  { key: "libraries", labelKey: "stepLibraries", icon: Package },
-  { key: "assets", labelKey: "stepAssets", icon: Layers },
-  { key: "java", labelKey: "stepJava", icon: Cpu },
-  { key: "loader", labelKey: "stepLoader", icon: Package },
-];
+/** Provision steps and the dictionary key of each stage name. */
+const STAGE_LABELS = {
+  manifest: "stepManifest",
+  client_jar: "stepClient",
+  libraries: "stepLibraries",
+  assets: "stepAssets",
+  java: "stepJava",
+  loader: "stepLoader",
+} as const;
 
 export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
   activeInstanceId,
@@ -38,6 +34,7 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
   const { t } = useI18n();
   const [progress, setProgress] = useState<InstanceProvisionProgress | null>(null);
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [details, setDetails] = useState<boolean>(false);
 
   useEffect(() => {
     return listenSafe<InstanceProvisionProgress>("instance-install-progress", (event) => {
@@ -65,8 +62,8 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
     return null;
   }
 
-  const speedMb = (progress.speed_bytes_per_sec / (1024 * 1024)).toFixed(1);
-  const currentStepIdx = STEPS.findIndex((s) => s.key === progress.step);
+  const stageKey = STAGE_LABELS[progress.step as keyof typeof STAGE_LABELS];
+  const stageName = stageKey ? t.install[stageKey] : progress.message;
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
@@ -78,42 +75,13 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
               {t.install.title}
             </DialogTitle>
           </div>
-          <DialogDescription className="text-xs text-slate-400 pt-1">
-            {t.install.description}
-          </DialogDescription>
         </DialogHeader>
-
-        {/* 步驟指示器 */}
-        <div className="grid grid-cols-5 gap-1.5 py-2">
-          {STEPS.map((s, idx) => {
-            const Icon = s.icon;
-            const isFinished = idx < currentStepIdx || progress.step === "done";
-            const isCurrent = idx === currentStepIdx && progress.step !== "done";
-
-            return (
-              <div
-                key={s.key}
-                className={cn(
-                  "flex flex-col items-center gap-1 p-2 rounded-xl border text-center transition-all",
-                  isCurrent ? "bg-brand/20 border-brand-light text-white" : isFinished ? "bg-white/[0.04] border-white/10 text-success-400" : "bg-white/[0.01] border-white/5 text-slate-400",
-                )}
-              >
-                {isFinished ? (
-                  <CheckCircle2 className="h-4 w-4 text-brand-light" />
-                ) : (
-                  <Icon className={cn("h-4 w-4", isCurrent && "text-brand-light animate-bounce")} />
-                )}
-                <span className="text-3xs font-medium leading-none">{t.install[s.labelKey]}</span>
-              </div>
-            );
-          })}
-        </div>
 
         {/* 進度資訊 */}
         <div className="space-y-2 pt-2">
           <div className="flex items-center justify-between text-xs">
             <span role="status" className="text-slate-300 font-medium truncate max-w-[280px]">
-              {progress.message}
+              {stageName}
             </span>
             <span className="font-mono text-brand-light font-bold">
               {progress.percentage.toFixed(0)}%
@@ -127,15 +95,26 @@ export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
               style={{ width: `${Math.min(100, Math.max(0, progress.percentage))}%` }}
             />
           </div>
-
-          <div className="flex items-center justify-between text-2xs text-slate-400 font-mono pt-1">
-            <span>
-              {progress.total > 0
-                ? `${progress.current} / ${progress.total}`
-                : t.install.processing}
-            </span>
-            {progress.speed_bytes_per_sec > 0 && <span>{speedMb} MB/s</span>}
-          </div>
+          <button
+            type="button"
+            aria-expanded={details}
+            onClick={() => setDetails((v) => !v)}
+            className="flex items-center gap-1 text-2xs text-slate-400 hover:text-slate-200"
+          >
+            <ChevronDown className={`h-3 w-3 transition-transform ${details ? "rotate-180" : ""}`} />
+            {details ? t.transfer.hideDetails : t.transfer.showDetails}
+          </button>
+          {details && (
+            <div className="space-y-1 rounded-xl border border-white/5 bg-white/[0.03] p-3 font-mono text-2xs text-slate-400">
+              <p className="truncate">{progress.message}</p>
+              <div className="flex items-center justify-between">
+                <span>{progress.total > 0 ? `${progress.current} / ${progress.total}` : ""}</span>
+                {progress.speed_bytes_per_sec > 0 && (
+                  <span>{(progress.speed_bytes_per_sec / (1024 * 1024)).toFixed(1)} MB/s</span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </DialogContent>
     </Dialog>
