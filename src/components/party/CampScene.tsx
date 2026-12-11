@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import {
   BackSide,
   BoxGeometry,
+  CanvasTexture,
   Color,
   Fog,
   Group,
@@ -24,7 +25,6 @@ import {
 import { NameTagObject, PlayerObject } from "skinview3d";
 import minecraftFontUrl from "@/assets/party/fonts/mojangles.ttf?url";
 import unifontUrl from "@/assets/party/fonts/unifont_t.otf?url";
-import shadowUrl from "@/assets/party/environment/shadow.png";
 import { toHttps } from "@/lib/assetUrl";
 import { applyEntityLighting, BLOCK, CampWorld, createMcUniforms, loadCampWorld } from "./campWorld";
 import { createSky, createWeather, Sky, WeatherRenderer } from "./campSky";
@@ -281,6 +281,23 @@ interface Actor {
   partY: { head: number; body: number; leftArm: number; rightArm: number };
 }
 
+/** Procedural 64x64 radial entity shadow texture (0.5 blocks radius). */
+const createShadowTexture = (): CanvasTexture => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, "rgba(0, 0, 0, 1)");
+  grad.addColorStop(0.82, "rgba(0, 0, 0, 1)");
+  grad.addColorStop(0.95, "rgba(0, 0, 0, 0.5)");
+  grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
+};
+
 const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: (fraction: number) => void) => {
   // No MSAA: vanilla renders without it.
   const renderer = new WebGLRenderer({ canvas, antialias: false });
@@ -296,9 +313,8 @@ const createCamp = (canvas: HTMLCanvasElement, onReady: () => void, onProgress: 
   const uniforms = createMcUniforms();
   const loader = new TextureLoader();
   loader.setCrossOrigin("anonymous");
-  // Vanilla entity shadow (textures/misc/shadow.png), 0.5 blocks in radius for players.
-  const shadowTex = new TextureLoader().load(shadowUrl);
-  shadowTex.colorSpace = SRGBColorSpace;
+  // Procedural entity shadow, 0.5 blocks in radius for players.
+  const shadowTex = createShadowTexture();
   const shadowGeo = new PlaneGeometry(BLOCK, BLOCK).rotateX(-Math.PI / 2);
   const textures: Texture[] = [];
   const actors = new Map<string, Actor>();

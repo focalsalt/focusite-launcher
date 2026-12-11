@@ -118,14 +118,6 @@ pub fn get_running_instances() -> Result<Vec<RunningProcessInfo>, String> {
     Ok(map.values().cloned().collect())
 }
 
-/// The UUID offline-mode servers give a player name (Java's `UUID.nameUUIDFromBytes("OfflinePlayer:" + name)`),
-/// so an offline player keeps the same identity, inventory and progress across launches.
-fn offline_uuid(name: &str) -> String {
-    use md5::{Digest, Md5};
-    let hash: [u8; 16] = Md5::digest(format!("OfflinePlayer:{name}")).into();
-    uuid::Builder::from_md5_bytes(hash).into_uuid().to_string()
-}
-
 pub fn get_instance_log_window_label(instance_id: &str) -> String {
     let mut hasher = Sha1::new();
     hasher.update(instance_id.as_bytes());
@@ -572,16 +564,8 @@ async fn start_instance(
             .await
             .map_err(super::ctx("E_AUTH_FAILED"))?
     } else {
-        match super::auth::ensure_valid_minecraft_token(None).await {
-            Ok(creds) => creds,
-            Err(_) => {
-                if let Some(ref name) = account_name {
-                    (name.clone(), offline_uuid(name), "0".into(), "legacy".into())
-                } else {
-                    return Err("E_NOT_SIGNED_IN".to_string());
-                }
-            }
-        }
+        // No offline fallback by name: every launch needs a signed-in account.
+        super::auth::ensure_valid_minecraft_token(None).await?
     };
 
     let quick_play = match (quick_play_type.as_deref(), quick_play_target) {
@@ -743,14 +727,6 @@ mod tests {
         assert_eq!(find_jars(&dir, "lwjgl"), vec![dir.join("LWJGL-util.jar")]);
         assert!(find_jars(&dir.join("missing"), "lwjgl").is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn offline_uuid_is_stable_name_based_v3() {
-        let a = offline_uuid("Steve");
-        assert_eq!(a, offline_uuid("Steve"));
-        assert_ne!(a, offline_uuid("Alex"));
-        assert_eq!(uuid::Uuid::parse_str(&a).unwrap().get_version_num(), 3);
     }
 
     #[test]
