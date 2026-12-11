@@ -480,7 +480,7 @@ fn import_into(
     session.check()?;
 
     let result = copy_game_files(&found, &inst_dir.join("minecraft"), session, total).and_then(|_| {
-        let mut cfg = new_instance_config(&folder, &name, &found.version, &found.loader, found.loader_version.clone());
+        let mut cfg = new_instance_config(&folder, &name, &found.version, &found.loader, found.loader_version.clone(), &super::settings::instance_defaults());
         let mut imported = apply_settings(&found, &mut cfg);
         imported.extend(copy_assets(&found, &inst_dir, &mut cfg));
         write_instance_config(&inst_dir, &cfg)?;

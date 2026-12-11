@@ -478,7 +478,7 @@ async fn start_instance(
     // 3. Ensure all instance assets, libraries, client core, and Java runtime are provisioned
     lease.set_purpose(Purpose::Provisioning);
     let java_path = match super::provisioning::ensure_instance_provisioned(
-        &app_handle,
+        &super::provisioning::TauriSink::new(&app_handle, &instance_id),
         &instance_id,
         &instance_config,
         &lease,

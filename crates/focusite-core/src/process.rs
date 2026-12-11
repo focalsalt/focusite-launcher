@@ -65,22 +65,26 @@ impl ProcessLauncher {
 /// Terminates a process tree cleanly given its process ID.
 pub async fn terminate_process_tree(pid: u32) -> Result<(), std::io::Error> {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = std::process::Command::new("taskkill");
+    let mut cmd = {
+        let mut cmd = Command::new("taskkill");
         cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        let _ = cmd.status();
-        Ok(())
-    }
-
+        cmd
+    };
     #[cfg(not(windows))]
-    {
+    let mut cmd = {
         let mut cmd = Command::new("kill");
-        cmd.arg("-9");
-        cmd.arg(pid.to_string());
-        let _ = cmd.status().await;
+        cmd.args(["-9", &pid.to_string()]);
+        cmd
+    };
+
+    let status = cmd.status().await?;
+    // taskkill exits with 128 and kill with 1 when the process is already gone, which is the goal.
+    let already_gone = if cfg!(windows) { status.code() == Some(128) } else { status.code() == Some(1) };
+    if status.success() || already_gone {
         Ok(())
+    } else {
+        Err(std::io::Error::other(format!("exit status {status}")))
     }
 }
 

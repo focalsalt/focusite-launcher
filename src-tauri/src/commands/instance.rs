@@ -11,6 +11,11 @@ use focusite_core::instance::{sanitize_folder_name, PackFolderKind, VersionCapab
 use focusite_core::lease::{Busy, Lease, LeaseRegistry, Purpose};
 use std::sync::{Arc, LazyLock};
 
+pub use focusite_core::instance_config::{
+    default_jvm_args, default_max_memory, default_min_memory, lock_configs, new_disk_config, read_instance_config,
+    update_instance_config, write_instance_config, InstanceDiskConfig, INSTANCE_CONFIG_FILE,
+};
+
 static LEASES: LazyLock<Arc<LeaseRegistry>> = LazyLock::new(LeaseRegistry::new);
 
 /// Claims an instance for `purpose`; the error is the frontend code for whoever holds it.
@@ -36,22 +41,6 @@ pub fn is_instance_busy(instance_id: &str) -> bool {
 /// Read-only: whether the game itself is running (not just launching or being edited).
 pub fn is_game_running(instance_id: &str) -> bool {
     LEASES.holder(instance_id) == Some(Purpose::Running)
-}
-
-pub fn default_min_memory() -> u32 {
-    1024
-}
-
-pub fn default_max_memory() -> u32 {
-    4096
-}
-
-pub fn default_jvm_args() -> Vec<String> {
-    vec![
-        "-XX:+UseG1GC".into(),
-        "-XX:+ParallelRefProcEnabled".into(),
-        "-XX:MaxGCPauseMillis=200".into(),
-    ]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,56 +100,6 @@ pub struct InstanceSummaryDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InstanceDiskConfig {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub loader: String,
-    #[serde(rename = "loaderVersion", default, skip_serializing_if = "Option::is_none")]
-    pub loader_version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub is_favorite: bool,
-    #[serde(rename = "iconSource", default, skip_serializing_if = "Option::is_none")]
-    pub icon_source: Option<String>,
-    #[serde(rename = "iconUpdatedAt", default, skip_serializing_if = "Option::is_none")]
-    pub icon_updated_at: Option<i64>,
-    /// File name (inside the instance folder) of the instance's background image.
-    #[serde(rename = "backgroundSource", default, skip_serializing_if = "Option::is_none")]
-    pub background_source: Option<String>,
-    pub created_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_played_at: Option<i64>,
-    #[serde(rename = "showLogOnLaunch", default)]
-    pub show_log_on_launch: bool,
-    #[serde(rename = "windowWidth", default, skip_serializing_if = "Option::is_none")]
-    pub window_width: Option<u32>,
-    #[serde(rename = "windowHeight", default, skip_serializing_if = "Option::is_none")]
-    pub window_height: Option<u32>,
-    #[serde(rename = "minMemoryMb", default = "default_min_memory")]
-    pub min_memory_mb: u32,
-    #[serde(rename = "maxMemoryMb", default = "default_max_memory")]
-    pub max_memory_mb: u32,
-    #[serde(rename = "javaPath", default, skip_serializing_if = "Option::is_none")]
-    pub java_path: Option<String>,
-    #[serde(rename = "jvmArgs", default = "default_jvm_args")]
-    pub jvm_args: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<String>,
-    #[serde(rename = "customJvmArgs", default, skip_serializing_if = "Option::is_none")]
-    pub custom_jvm_args: Option<Vec<String>>,
-    #[serde(rename = "environmentVars", default, skip_serializing_if = "Option::is_none")]
-    pub environment_vars: Option<std::collections::HashMap<String, String>>,
-    /// Extra arguments for the game itself, appended after the launcher's own.
-    #[serde(rename = "customGameArgs", default, skip_serializing_if = "Option::is_none")]
-    pub custom_game_args: Option<Vec<String>>,
-    /// Accumulated time the game process has run, in milliseconds.
-    #[serde(rename = "totalPlayTimeMs", default)]
-    pub total_play_time_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModFileDto {
     pub filename: String,
@@ -207,27 +146,6 @@ pub fn instance_root(id: &str) -> Result<focusite_core::instance_path::InstanceD
 /// or %APPDATA%/focusite_launcher/instances/ by default.
 pub fn get_instances_dir() -> PathBuf {
     super::settings::custom_instances_dir().unwrap_or_else(|| super::get_app_data_dir().join("instances"))
-}
-
-/// Serialises read-modify-write cycles on instance configs so two callers cannot overwrite each other.
-static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// Holds the config lock until the guard is dropped. Code that reads and then writes a config by hand
-/// takes it first; the lock is not re-entrant, so never call `update_instance_config` while holding it.
-pub fn lock_configs() -> std::sync::MutexGuard<'static, ()> {
-    CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Reads the config, applies `change`, writes it back, all under one lock.
-pub fn update_instance_config<T>(
-    instance_dir: &Path,
-    change: impl FnOnce(&mut InstanceDiskConfig) -> T,
-) -> Result<T, String> {
-    let _guard = lock_configs();
-    let mut config = read_instance_config(instance_dir)?;
-    let out = change(&mut config);
-    write_instance_config(instance_dir, &config)?;
-    Ok(out)
 }
 
 /// A folder name derived from `name` that does not exist yet in `base` ("Name", "Name (2)", ...).
@@ -277,40 +195,17 @@ fn count_mods(mods_dir: &Path) -> usize {
     count
 }
 
-/// A fresh config with the default memory/JVM settings.
-pub fn new_disk_config(id: &str, name: &str, version: &str, loader: &str, loader_version: Option<String>) -> InstanceDiskConfig {
-    InstanceDiskConfig {
-        id: id.into(),
-        name: name.into(),
-        version: version.into(),
-        loader: loader.into(),
-        loader_version,
-        description: None,
-        is_favorite: false,
-        created_at: chrono::Utc::now().timestamp_millis(),
-        last_played_at: None,
-        show_log_on_launch: false,
-        window_width: None,
-        window_height: None,
-        min_memory_mb: default_min_memory(),
-        max_memory_mb: default_max_memory(),
-        java_path: None,
-        jvm_args: default_jvm_args(),
-        icon_source: None,
-        icon_updated_at: None,
-        background_source: None,
-        group: None,
-        custom_jvm_args: None,
-        environment_vars: None,
-        custom_game_args: None,
-        total_play_time_ms: 0,
-    }
-}
-
 /// `new_disk_config` plus the user's global defaults; for every instance the launcher creates.
-pub fn new_instance_config(id: &str, name: &str, version: &str, loader: &str, loader_version: Option<String>) -> InstanceDiskConfig {
+pub fn new_instance_config(
+    id: &str,
+    name: &str,
+    version: &str,
+    loader: &str,
+    loader_version: Option<String>,
+    defaults: &super::settings::InstanceDefaults,
+) -> InstanceDiskConfig {
     let mut config = new_disk_config(id, name, version, loader, loader_version);
-    super::settings::instance_defaults().apply_to(&mut config);
+    defaults.apply_to(&mut config);
     config
 }
 
@@ -368,27 +263,6 @@ pub fn convert_disk_config_to_summary(folder: &Path, config: InstanceDiskConfig)
         total_play_time_ms: config.total_play_time_ms,
         capabilities,
     }
-}
-
-/// Config file owned by this launcher. Other launchers (Prism, MultiMC) use `instance.cfg` for their own
-/// INI files, so ours must not share that name.
-pub const INSTANCE_CONFIG_FILE: &str = "focusite-instance.json";
-
-pub fn read_instance_config(instance_dir: &Path) -> Result<InstanceDiskConfig, String> {
-    let cfg_path = instance_dir.join(INSTANCE_CONFIG_FILE);
-    if !cfg_path.is_file() {
-        return Err("E_INSTANCE_NOT_SETUP".into());
-    }
-    let content = fs::read_to_string(&cfg_path).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
-    super::check_schema(&content, INSTANCE_CONFIG_FILE)?;
-    serde_json::from_str(&content).map_err(|e| format!("E_INSTANCE_CONFIG_CORRUPT: {}: {}", INSTANCE_CONFIG_FILE, e))
-}
-
-pub fn write_instance_config(instance_dir: &Path, config: &InstanceDiskConfig) -> Result<(), String> {
-    let cfg_path = instance_dir.join(INSTANCE_CONFIG_FILE);
-    let json = super::to_versioned_json(config).map_err(|e| format!("E_INSTANCE_CONFIG_WRITE_FAILED: {}: {}", INSTANCE_CONFIG_FILE, e))?;
-    super::atomic_write(&cfg_path, json.as_bytes())
-        .map_err(|e| format!("E_INSTANCE_CONFIG_WRITE_FAILED: {}: {}", INSTANCE_CONFIG_FILE, e))
 }
 
 #[tauri::command]
@@ -732,7 +606,7 @@ pub async fn create_instance(
             fs::create_dir_all(game_dir.join(sub)).map_err(|e| format!("E_FOLDER_CREATE_FAILED: {}: {}", sub, e))?;
         }
 
-        let mut config = new_instance_config(&folder_name, &name, &version, &loader, loader_version);
+        let mut config = new_instance_config(&folder_name, &name, &version, &loader, loader_version, &super::settings::instance_defaults());
         config.description = description;
 
         if let Some(bytes) = icon_bytes.filter(|b| !b.is_empty()) {
@@ -793,7 +667,7 @@ pub fn setup_instance(
     for sub in ["mods", "saves", "logs", "resourcepacks", "shaderpacks", "screenshots"] {
         fs::create_dir_all(game_dir.join(sub)).map_err(|e| format!("E_FOLDER_CREATE_FAILED: {}: {}", sub, e))?;
     }
-    let config = new_instance_config(&instance_id, &name, version.trim(), &loader, loader_version);
+    let config = new_instance_config(&instance_id, &name, version.trim(), &loader, loader_version, &super::settings::instance_defaults());
     write_instance_config(&inst_dir, &config)?;
     Ok(convert_disk_config_to_summary(&inst_dir, config))
 }
@@ -872,6 +746,8 @@ pub fn update_instance_settings(
     custom_jvm_args: Option<Vec<String>>,
     environment_vars: Option<std::collections::HashMap<String, String>>,
     custom_game_args: Option<Vec<String>>,
+    // Empty clears the description.
+    description: Option<String>,
 ) -> Result<InstanceSummaryDto, String> {
     validate_safe_id(&instance_id)?;
     let _lease = acquire_lease(&instance_id, Purpose::Other("settings"))?;
@@ -929,6 +805,10 @@ pub fn update_instance_settings(
     if let Some(game_args) = custom_game_args {
         config.custom_game_args = Some(strip_window_game_args(&game_args));
     }
+    if let Some(text) = description {
+        let trimmed: String = text.trim().chars().take(500).collect();
+        config.description = if trimmed.is_empty() { None } else { Some(trimmed) };
+    }
 
     write_instance_config(&inst_dir, &config)?;
     Ok(convert_disk_config_to_summary(&inst_dir, config))
@@ -978,6 +858,15 @@ fn duplicate_instance_blocking(source_id: &str, new_name: Option<String>) -> Res
     Ok(convert_disk_config_to_summary(&dst_dir, config))
 }
 
+/// Hard-links `src` as `dst` so both names share one copy of the data, or copies it when linking is not
+/// possible (for example across drives). `dst` must not exist yet.
+fn link_or_copy(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::hard_link(src, dst).or_else(|err| {
+        tracing::warn!("Hard link {} -> {} failed ({err}); copying instead", src.display(), dst.display());
+        fs::copy(src, dst).map(|_| ())
+    })
+}
+
 /// Copies a directory tree; mod jars are hard-linked when possible (they never change in place).
 fn copy_dir_recursive_with_hardlink(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("E_FOLDER_CREATE_FAILED: {}: {}", dst.display(), e))?;
@@ -994,7 +883,7 @@ fn copy_dir_recursive_with_hardlink(src: &Path, dst: &Path) -> Result<(), String
         } else {
             let ext = src_path.extension().and_then(|x| x.to_str()).unwrap_or("");
             let res = if ext == "jar" || ext == "disabled" {
-                focusite_cas::hardlink::HardlinkManager::link_or_copy(&src_path, &dst_path).map(|_| ())
+                link_or_copy(&src_path, &dst_path)
             } else {
                 fs::copy(&src_path, &dst_path).map(|_| ())
             };
@@ -1076,85 +965,6 @@ fn set_instance_icon_from_file_blocking(
 
     let config = update_instance_config(&inst_dir, |c| {
         c.icon_source = Some("custom".into());
-        c.icon_updated_at = Some(chrono::Utc::now().timestamp_millis());
-        c.clone()
-    })?;
-
-    Ok(convert_disk_config_to_summary(&inst_dir, config))
-}
-
-#[tauri::command]
-pub fn set_instance_preset_icon(
-    instance_id: String,
-    preset_key: String,
-    // Pixel art rendered by the launcher UI; when absent the flat-colour fallback below is used.
-    png_bytes: Option<Vec<u8>>,
-) -> Result<InstanceSummaryDto, String> {
-    let inst_dir = instance_root(&instance_id)?;
-    if !inst_dir.is_dir() {
-        return Err("E_INSTANCE_NOT_FOUND".into());
-    }
-
-    let target_icon = inst_dir.join("icon.png");
-    if let Some(bytes) = png_bytes {
-        if bytes.len() > 2 * 1024 * 1024 {
-            return Err("E_ICON_TOO_LARGE".into());
-        }
-        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .map_err(super::ctx("E_IMAGE_DECODE_FAILED"))?;
-        img.resize_exact(256, 256, image::imageops::FilterType::Nearest)
-            .save(&target_icon)
-            .map_err(super::ctx("E_ICON_SAVE_FAILED"))?;
-        let config = update_instance_config(&inst_dir, |c| {
-            c.icon_source = Some(format!("preset:{}", preset_key));
-            c.icon_updated_at = Some(chrono::Utc::now().timestamp_millis());
-            c.clone()
-        })?;
-        return Ok(convert_disk_config_to_summary(&inst_dir, config));
-    }
-    let (r, g, b): (u8, u8, u8) = match preset_key.as_str() {
-        "grass" => (60, 133, 39),
-        "diamond" => (44, 186, 219),
-        "redstone" => (220, 38, 38),
-        "gold" => (245, 158, 11),
-        "obsidian" => (30, 27, 75),
-        "crafting_table" => (180, 83, 9),
-        "fabric" => (217, 119, 6),
-        "forge" => (194, 65, 12),
-        "neoforge" => (249, 115, 22),
-        "quilt" => (147, 51, 234),
-        "furnace" => (113, 113, 122),
-        "creeper" => (34, 197, 94),
-        "tnt" => (185, 28, 28),
-        "bookshelf" => (146, 64, 14),
-        "ender_chest" => (17, 94, 89),
-        "sword" => (56, 189, 248),
-        _ => (60, 133, 39),
-    };
-
-    let mut imgbuf = image::ImageBuffer::new(256, 256);
-    for (x, y, pixel) in imgbuf.enumerate_pixels_mut() {
-        let is_border = !(8..248).contains(&x) || !(8..248).contains(&y);
-        let is_inner_border = (x < 16 && y < 16) || (x >= 240 && y >= 240);
-        if is_border {
-            *pixel = image::Rgba([r / 2, g / 2, b / 2, 255]);
-        } else if is_inner_border {
-            *pixel = image::Rgba([
-                r.saturating_add(30),
-                g.saturating_add(30),
-                b.saturating_add(30),
-                255,
-            ]);
-        } else {
-            *pixel = image::Rgba([r, g, b, 255]);
-        }
-    }
-    imgbuf
-        .save(&target_icon)
-        .map_err(super::ctx("E_ICON_SAVE_FAILED"))?;
-
-    let config = update_instance_config(&inst_dir, |c| {
-        c.icon_source = Some(format!("preset:{}", preset_key));
         c.icon_updated_at = Some(chrono::Utc::now().timestamp_millis());
         c.clone()
     })?;
@@ -1292,7 +1102,7 @@ pub fn toggle_coremod_state(instance_id: String, filename: String, enabled: bool
 }
 
 #[tauri::command]
-pub fn list_instance_mods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
+pub async fn list_instance_mods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
     let mods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("mods");
@@ -1300,7 +1110,7 @@ pub fn list_instance_mods(instance_id: String) -> Result<Vec<ModFileDto>, String
 }
 
 #[tauri::command]
-pub fn list_instance_coremods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
+pub async fn list_instance_coremods(instance_id: String) -> Result<Vec<ModFileDto>, String> {
     let coremods_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("coremods");
@@ -1399,7 +1209,7 @@ fn scan_pack_folder(folder_path: &Path) -> Result<Vec<PackFileDto>, String> {
 }
 
 #[tauri::command]
-pub fn list_instance_resourcepacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
+pub async fn list_instance_resourcepacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
     let base_dir = instance_root(&instance_id)?;
     let config = read_instance_config(&base_dir)?;
     let caps = VersionCapabilities::from_mc_version(&config.version);
@@ -1412,7 +1222,7 @@ pub fn list_instance_resourcepacks(instance_id: String) -> Result<Vec<PackFileDt
 }
 
 #[tauri::command]
-pub fn list_instance_shaderpacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
+pub async fn list_instance_shaderpacks(instance_id: String) -> Result<Vec<PackFileDto>, String> {
     let base_dir = instance_root(&instance_id)?;
     let config = read_instance_config(&base_dir)?;
     let caps = VersionCapabilities::from_mc_version(&config.version);
@@ -1424,7 +1234,7 @@ pub fn list_instance_shaderpacks(instance_id: String) -> Result<Vec<PackFileDto>
 }
 
 #[tauri::command]
-pub fn list_instance_screenshots(instance_id: String) -> Result<Vec<ScreenshotFileDto>, String> {
+pub async fn list_instance_screenshots(instance_id: String) -> Result<Vec<ScreenshotFileDto>, String> {
     let screenshots_dir = instance_root(&instance_id)?
         .join("minecraft")
         .join("screenshots");
@@ -1764,4 +1574,48 @@ mod screenshot_tests {
         assert_eq!(screenshot_file(dir, "notes.txt"), Err("E_SCREENSHOT_NOT_FOUND".to_string()));
         assert!(screenshot_file(dir, "").is_err());
     }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+
+    #[test]
+    fn copying_an_instance_shares_mod_jars_but_not_other_files() {
+        let root = std::env::temp_dir().join(format!("fc_dup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (src, dst) = (root.join("src"), root.join("dst"));
+        fs::create_dir_all(src.join("mods")).unwrap();
+        for name in ["mods/a.jar", "mods/b.jar.disabled", "options.txt"] {
+            fs::write(src.join(name), b"old").unwrap();
+        }
+
+        copy_dir_recursive_with_hardlink(&src, &dst).unwrap();
+        for name in ["mods/a.jar", "mods/b.jar.disabled", "options.txt"] {
+            assert_eq!(fs::read(dst.join(name)).unwrap(), b"old");
+        }
+
+        // Same drive, so the jars are hard links: one name changing the data changes the other. Plain files are copies.
+        for name in ["mods/a.jar", "mods/b.jar.disabled", "options.txt"] {
+            fs::write(src.join(name), b"new").unwrap();
+        }
+        assert_eq!(fs::read(dst.join("mods/a.jar")).unwrap(), b"new");
+        assert_eq!(fs::read(dst.join("mods/b.jar.disabled")).unwrap(), b"new");
+        assert_eq!(fs::read(dst.join("options.txt")).unwrap(), b"old");
+        let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn new_instance_config_applies_the_defaults_it_is_given() {
+        use super::super::settings::InstanceDefaults;
+        let defaults = InstanceDefaults { min_memory_mb: Some(2048), max_memory_mb: Some(8192), custom_jvm_args: None };
+        let cfg = new_instance_config("a", "A", "1.20.1", "Vanilla", None, &defaults);
+        assert_eq!((cfg.min_memory_mb, cfg.max_memory_mb), (2048, 8192));
+        // A minimum above the maximum would stop Java from starting, so it is brought down.
+        let inverted = InstanceDefaults { min_memory_mb: Some(9000), max_memory_mb: Some(4096), custom_jvm_args: None };
+        let cfg = new_instance_config("a", "A", "1.20.1", "Vanilla", None, &inverted);
+        assert_eq!((cfg.min_memory_mb, cfg.max_memory_mb), (4096, 4096));
+        let none = new_instance_config("a", "A", "1.20.1", "Vanilla", None, &InstanceDefaults::default());
+        assert_eq!((none.min_memory_mb, none.max_memory_mb), (default_min_memory(), default_max_memory()));
+    }
+
 }

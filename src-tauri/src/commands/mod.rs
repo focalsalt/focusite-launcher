@@ -83,52 +83,7 @@ pub fn ctx<E: std::fmt::Display>(prefix: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{}: {}", prefix, e)
 }
 
-/// Version of the launcher's own file formats (instance config, settings, theme packs, export archives).
-/// Raise it only for a change an older launcher would misread. See docs/other/formats.md.
-pub const SCHEMA_VERSION: u32 = 1;
-
-/// Rejects a file written by a newer launcher. A file without `schemaVersion` is version 1; content
-/// that is not JSON passes so the caller's parser reports it.
-pub fn check_schema(json: &str, file: &str) -> Result<(), String> {
-    #[derive(serde::Deserialize)]
-    struct Header {
-        #[serde(rename = "schemaVersion")]
-        schema_version: Option<u32>,
-    }
-    match serde_json::from_str::<Header>(json) {
-        Ok(Header { schema_version: Some(found) }) if found > SCHEMA_VERSION => {
-            Err(format!("E_SCHEMA_TOO_NEW: {file} (v{found})"))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Pretty JSON of `value` with the current `schemaVersion` as its first field.
-pub fn to_versioned_json<T: serde::Serialize>(value: &T) -> serde_json::Result<String> {
-    #[derive(serde::Serialize)]
-    struct Versioned<'a, T> {
-        #[serde(rename = "schemaVersion")]
-        schema_version: u32,
-        #[serde(flatten)]
-        value: &'a T,
-    }
-    serde_json::to_string_pretty(&Versioned { schema_version: SCHEMA_VERSION, value })
-}
-
-/// Writes `bytes` to a sibling temp file and renames it over `path`, so a crash never leaves a
-/// truncated file behind.
-pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp_name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
-}
+pub use focusite_core::versioned_file::{atomic_write, check_schema, to_versioned_json, SCHEMA_VERSION};
 
 /// Resolves the canonical Focusite Launcher storage directory: %APPDATA%/focusite_launcher/
 pub fn get_app_data_dir() -> PathBuf {
