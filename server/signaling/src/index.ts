@@ -460,6 +460,7 @@ export default {
       if (env.LAUNCHER_LIMIT && !(await env.LAUNCHER_LIMIT.limit({ key: ip })).success) return tooMany();
       const size = Number(request.headers.get("Content-Length") ?? 0);
       if (size > MAX_LAUNCHER_BODY_BYTES) return new Response("Too large", { status: 413 });
+      // shortcut: every launcher shares this one Durable Object, which handles one request at a time; fine for friend groups, shard by uuid prefix when traffic grows.
       return env.LAUNCHER.get(env.LAUNCHER.idFromName("launcher")).fetch(request);
     }
     const match = /^\/p\/([A-Za-z0-9]{6})$/.exec(pathname);

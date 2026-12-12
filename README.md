@@ -9,7 +9,7 @@ A Minecraft launcher built with Tauri v2 (Rust) and React 19 + TypeScript + Tail
 - Modrinth workshop for mods, resource packs, shaders and modpacks
 - Microsoft account sign-in (tokens kept encrypted with DPAPI / the OS keyring)
 - Theme packs: JSON files of `--fc-*` design tokens in `%APPDATA%\focusite_launcher\themes`
-- Friend play: LAN world broadcast, plus a direct WebRTC tunnel set up with copy-and-paste invite and reply codes (no server)
+- Friend play: LAN world broadcast, plus a direct peer-to-peer tunnel for parties (needs the signaling server below to connect)
 
 ## Where data lives
 
@@ -20,9 +20,9 @@ A Minecraft launcher built with Tauri v2 (Rust) and React 19 + TypeScript + Tail
 | Instance config | `focusite-instance.json` inside each instance (other launchers' files are never read) |
 | Theme packs | `themes\*.focusite-theme.json` |
 
-## Friend groups (signaling server)
+## Parties (signaling server)
 
-Groups need a small signaling server that only relays connection data (game traffic goes peer to peer). It runs on Cloudflare Workers + Durable Objects, free plan included:
+Parties need a small signaling server that only relays connection data (game traffic goes peer to peer). It runs on Cloudflare Workers + Durable Objects, free plan included:
 
 ```bash
 cd server/signaling
@@ -39,7 +39,7 @@ VITE_SIGNALING_URL=https://focusite-p2p.focalsalt.net
 
 Logins are verified with Mojang through a second small server, `server/mojang-proxy` (Mojang refuses Cloudflare's addresses). Run it on any ordinary host with `KEY=<long random string> node server/mojang-proxy/proxy.mjs`, then give the Worker its origin and key: set `VERIFY_URL` in `[vars]` of `wrangler.toml` and run `pnpm exec wrangler secret put VERIFY_KEY`. Until this is done the Worker refuses every login. For local development only, `ALLOW_UNVERIFIED_LOGINS = "1"` skips the check.
 
-Create a group in the launcher and send the invite link to friends. The first launch also needs one click on "Allow firewall" (adds an inbound UDP allow rule for the launcher on private and domain networks; tunnels use UDP 47400-47499). If Windows labels your home Wi-Fi "Public", switch it to "Private".
+Create a party in the launcher and send the invite link to friends. The first launch also needs one click on "Allow firewall" (adds an inbound UDP allow rule for the launcher on private and domain networks; tunnels use UDP 47400-47499). If Windows labels your home Wi-Fi "Public", switch it to "Private".
 
 ## Development
 
@@ -64,7 +64,7 @@ $env:MICROSOFT_CLIENT_ID = "<your Azure client ID>"; pnpm tauri build
 
 - `src/` – React UI (`views/`, `components/`, `services/` call the Rust commands, `i18n/` zh-TW and en-US)
 - `src-tauri/` – Tauri app and commands
-- `crates/` – `focusite-core`, `-auth`, `-download`, `-modpacks`, `-cas`, `-p2p`, `-diagnostic`
+- `crates/` – `focusite-core`, `-auth`, `-download`, `-modpacks`, `-p2p`, `-diagnostic`
 
 ## License
 
