@@ -5,7 +5,7 @@ use focusite_auth::xbox;
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,21 +39,54 @@ fn get_accounts_file_path() -> PathBuf {
 /// overwrite a login, removal or account switch made at the same time.
 static ACCOUNTS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn empty_store() -> AccountStoreFile {
+    AccountStoreFile { active_account_id: None, accounts: Vec::new() }
+}
+
+/// What reading `accounts.json` found.
+enum StoreState {
+    /// No file: nobody has logged in yet.
+    Missing,
+    Loaded(AccountStoreFile),
+    /// The bytes were read but do not decrypt or parse (another Windows user, a damaged disk, a half-written file).
+    Corrupt,
+    /// The file exists but could not be read now (locked by a scanner, a disk error); it may be fine.
+    Unreadable(std::io::Error),
+}
+
+fn read_store_at(path: &Path) -> StoreState {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return StoreState::Missing,
+        Err(e) => return StoreState::Unreadable(e),
+    };
+    focusite_auth::dpapi::decrypt_account_data(&bytes)
+        .ok()
+        .and_then(|json| serde_json::from_str::<AccountStoreFile>(&json).ok())
+        .map_or(StoreState::Corrupt, StoreState::Loaded)
+}
+
+/// For reading only: whatever cannot be read counts as no accounts, and the file is left exactly as it is,
+/// so a failed read never costs the user their logins.
 fn load_account_store() -> AccountStoreFile {
-    let path = get_accounts_file_path();
-    if let Ok(bytes) = fs::read(&path) {
-        if let Ok(decrypted_json) = focusite_auth::dpapi::decrypt_account_data(&bytes) {
-            if let Ok(store) = serde_json::from_str::<AccountStoreFile>(&decrypted_json) {
-                return store;
-            }
-        }
-        // Unreadable store: move it aside once, so it is kept for recovery and not copied on every read.
-        let backup = path.with_extension(format!("json.bad-{}", chrono::Utc::now().timestamp()));
-        let _ = fs::rename(&path, &backup);
+    match read_store_at(&get_accounts_file_path()) {
+        StoreState::Loaded(store) => store,
+        _ => empty_store(),
     }
-    AccountStoreFile {
-        active_account_id: None,
-        accounts: Vec::new(),
+}
+
+/// For a change that will be written back: refuses when the file could not be read (writing would replace
+/// it), and keeps a copy of a corrupt file before it is replaced.
+fn load_account_store_for_update(path: &Path) -> Result<AccountStoreFile, String> {
+    match read_store_at(path) {
+        StoreState::Loaded(store) => Ok(store),
+        StoreState::Missing => Ok(empty_store()),
+        StoreState::Unreadable(e) => Err(format!("E_ACCOUNT_STORE_UNREADABLE: {e}")),
+        StoreState::Corrupt => {
+            let copy = path.with_extension(format!("json.bad-{}", chrono::Utc::now().timestamp()));
+            fs::copy(path, &copy).map_err(super::ctx("E_ACCOUNT_STORE_BACKUP_FAILED"))?;
+            Ok(empty_store())
+        }
     }
 }
 
@@ -73,7 +106,7 @@ fn update_account_store<T>(
     change: impl FnOnce(&mut AccountStoreFile) -> Result<T, String>,
 ) -> Result<T, String> {
     let _guard = ACCOUNTS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut store = load_account_store();
+    let mut store = load_account_store_for_update(&get_accounts_file_path())?;
     let out = change(&mut store)?;
     save_account_store(&store)?;
     Ok(out)
@@ -442,6 +475,48 @@ pub async fn ensure_valid_minecraft_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tmp_store(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fc_accounts_{}_{}", name, uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("accounts.json")
+    }
+
+    fn bad_copies(path: &Path) -> usize {
+        fs::read_dir(path.parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".bad-")).count()
+    }
+
+    #[test]
+    fn corrupt_store_is_kept_in_place_when_only_read() {
+        let path = tmp_store("read");
+        fs::write(&path, b"damaged").unwrap();
+        assert!(matches!(read_store_at(&path), StoreState::Corrupt));
+        // Reading never renames or deletes: the next start can still try again.
+        assert_eq!(fs::read(&path).unwrap(), b"damaged");
+        assert_eq!(bad_copies(&path), 0);
+    }
+
+    #[test]
+    fn corrupt_store_is_copied_before_an_update_replaces_it() {
+        let path = tmp_store("update");
+        fs::write(&path, b"damaged").unwrap();
+        let store = load_account_store_for_update(&path).unwrap();
+        assert!(store.accounts.is_empty());
+        assert_eq!(bad_copies(&path), 1);
+        let copy = fs::read_dir(path.parent().unwrap()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains(".bad-")).unwrap();
+        assert_eq!(fs::read(copy.path()).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn missing_store_is_empty_and_an_unreadable_one_blocks_the_update() {
+        let path = tmp_store("missing");
+        assert!(matches!(read_store_at(&path), StoreState::Missing));
+        assert!(load_account_store_for_update(&path).unwrap().accounts.is_empty());
+        // A directory where the file should be: it exists but cannot be read as a file.
+        fs::create_dir(&path).unwrap();
+        let err = load_account_store_for_update(&path).err().unwrap();
+        assert!(err.starts_with("E_ACCOUNT_STORE_UNREADABLE"), "{err}");
+    }
 
     #[test]
     fn test_dpapi_store_roundtrip_logic() {

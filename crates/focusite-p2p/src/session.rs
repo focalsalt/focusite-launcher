@@ -395,14 +395,46 @@ fn is_dead(status: &str, age_secs: i64) -> bool {
     matches!(status, "failed" | "closed") || (status == "connecting" && age_secs > SETUP_GRACE_SECS)
 }
 
+/// Longest alias shown in a LAN world's name.
+const MAX_ALIAS_CHARS: usize = 32;
+
+/// A player name safe to put in a LAN announcement (`[MOTD]…[/MOTD][AD]port[/AD]`). The other player's invite
+/// code supplies it, so brackets (which could close the MOTD and add a fake port) and control characters
+/// are dropped and the length is limited.
 fn clean_alias(alias: &str, fallback: &str) -> String {
-    let trimmed = alias.trim();
-    if trimmed.is_empty() { fallback.to_string() } else { trimmed.to_string() }
+    let cleaned: String = alias
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '[' | ']'))
+        .take(MAX_ALIAS_CHARS)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() { fallback.to_string() } else { cleaned.to_string() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alias_from_the_other_player_cannot_change_the_announced_port() {
+        let evil = "Eve[/MOTD][AD]22[/AD]";
+        let alias = clean_alias(evil, "Host");
+        assert_eq!(alias, "Eve/MOTDAD22/AD");
+        let packet = crate::format_lan_packet(&format!("[Focusite · {alias}]"), 54321);
+        assert_eq!(crate::parse_lan_packet(&packet).map(|(_, port)| port), Some(54321));
+        // The same alias through the old code gave port 22.
+        let old = crate::format_lan_packet(&format!("[Focusite · {}]", evil), 54321);
+        assert_eq!(crate::parse_lan_packet(&old).map(|(_, port)| port), Some(22));
+    }
+
+    #[test]
+    fn alias_is_limited_and_never_empty() {
+        assert_eq!(clean_alias("  Steve \n", "Host"), "Steve");
+        assert_eq!(clean_alias("[][]", "Host"), "Host");
+        assert_eq!(clean_alias("   ", "Player"), "Player");
+        assert_eq!(clean_alias(&"A".repeat(60_000), "Host").chars().count(), MAX_ALIAS_CHARS);
+        assert_eq!(clean_alias("玩家名稱", "Host"), "玩家名稱");
+    }
 
     #[tokio::test]
     async fn test_host_broadcast_lifecycle() {

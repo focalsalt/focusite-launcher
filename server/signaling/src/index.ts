@@ -7,6 +7,7 @@ import {
   loginCheck,
   MAX_INVITES_PER_MINUTE,
   MAX_LAUNCHER_BODY_BYTES,
+  readBodyCapped,
   MAX_MEMBERS,
   MAX_PENDING_INVITES,
   type MessageBudget,
@@ -458,10 +459,13 @@ export default {
       if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
       const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
       if (env.LAUNCHER_LIMIT && !(await env.LAUNCHER_LIMIT.limit({ key: ip })).success) return tooMany();
+      // The header is a cheap first check; the real limit is on the bytes that arrive (a chunked body has no header).
       const size = Number(request.headers.get("Content-Length") ?? 0);
       if (size > MAX_LAUNCHER_BODY_BYTES) return new Response("Too large", { status: 413 });
+      const body = await readBodyCapped(request.body, MAX_LAUNCHER_BODY_BYTES);
+      if (body === null) return new Response("Too large", { status: 413 });
       // shortcut: every launcher shares this one Durable Object, which handles one request at a time; fine for friend groups, shard by uuid prefix when traffic grows.
-      return env.LAUNCHER.get(env.LAUNCHER.idFromName("launcher")).fetch(request);
+      return env.LAUNCHER.get(env.LAUNCHER.idFromName("launcher")).fetch(new Request(request.url, { method: "POST", body }));
     }
     const match = /^\/p\/([A-Za-z0-9]{6})$/.exec(pathname);
     const partyId = match && normalizePartyId(match[1]);

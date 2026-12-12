@@ -22,6 +22,39 @@ use tracing::info;
 use super::instance::InstanceDiskConfig;
 use focusite_core::lease::Lease;
 
+/// Gives each plain Maven library the SHA-1 its official repository publishes next to the jar (`<url>.sha1`).
+/// The mirror has no `.sha1` files, so they always come from the official server; when that cannot be
+/// reached or has none, the library is downloaded without a checksum (size and redirect limits still apply).
+async fn with_maven_sha1(tasks: Vec<(String, DownloadTask)>) -> Vec<DownloadTask> {
+    let official = Downloader::new(Duration::from_secs(5), Duration::from_secs(5), 4);
+    let mut set = tokio::task::JoinSet::new();
+    for (i, (url, task)) in tasks.iter().enumerate() {
+        let (official, sha_url) = (official.clone(), format!("{url}.sha1"));
+        let tmp = PathBuf::from(format!("{}.sha1-{}", task.destination, std::process::id()));
+        set.spawn(async move { (i, published_sha1(&official, &sha_url, &tmp).await) });
+    }
+    let mut sums = vec![None; tasks.len()];
+    while let Some(Ok((i, sum))) = set.join_next().await {
+        sums[i] = sum;
+    }
+    tasks.into_iter().zip(sums).map(|((_, mut t), sum)| { t.expected_sha1 = sum; t }).collect()
+}
+
+/// The SHA-1 in the `.sha1` file at `sha_url`, or `None` when there is none or it cannot be fetched.
+async fn published_sha1(downloader: &Downloader, sha_url: &str, tmp: &Path) -> Option<String> {
+    // A SHA-1 file is 40 hex digits, so anything over 128 bytes is not one.
+    let got = downloader.download_file_with_size(sha_url, tmp, None, Some(128), None, "published-sha1").await;
+    let text = got.ok().and_then(|_| std::fs::read_to_string(tmp).ok());
+    let _ = std::fs::remove_file(tmp);
+    text.and_then(|t| parse_sha1_file(&t))
+}
+
+/// The first word of a `.sha1` file, when it is 40 hex digits.
+fn parse_sha1_file(text: &str) -> Option<String> {
+    let word = text.split_whitespace().next()?;
+    (word.len() == 40 && word.bytes().all(|b| b.is_ascii_hexdigit())).then(|| word.to_ascii_lowercase())
+}
+
 /// Profile directory id of a loader instance: written by `install_meta_loader` (Fabric/Quilt) or by the
 /// official installer (Forge/NeoForge; id format unverified against every release line).
 pub fn loader_profile_id(cfg: &InstanceDiskConfig) -> Option<String> {
@@ -53,8 +86,11 @@ async fn run_forge_installer(
         .map_err(|e| e.to_string())?;
     let installer = app_data.join("installers").join(format!("{}-installer.jar", profile_id));
     sink.report("loader", &tr!("正在下載 {} 安裝程式...", "Downloading the {} installer...", cfg.loader), 0, 0, 0);
+    // The mirror's CDN hands out different hosts, so the file is checked against the official repository's SHA-1.
+    let official = Downloader::new(Duration::from_secs(5), Duration::from_secs(5), 1);
+    let sha = published_sha1(&official, &format!("{url}.sha1"), &installer.with_extension("sha1-tmp")).await;
     downloader
-        .download_file(&url, &installer, None, None, &format!("installer-{}", profile_id))
+        .download_file(&url, &installer, sha.as_deref(), None, &format!("installer-{}", profile_id))
         .await
         .map_err(|e| format!("E_LOADER_DOWNLOAD_FAILED: {} {}", cfg.loader, e))?;
 
@@ -258,6 +294,12 @@ pub async fn ensure_instance_provisioned(
     // The caller already holds the instance; taking it here would make a launch refuse itself.
     _lease: &Lease,
 ) -> Result<PathBuf, String> {
+    // The config file may have been edited or come from elsewhere; these become paths below.
+    super::instance::check_version_fields(
+        &instance_config.version,
+        &instance_config.loader,
+        instance_config.loader_version.as_deref(),
+    )?;
     let app_data = super::get_app_data_dir();
     let versions_dir = app_data.join("versions");
     let libraries_dir = app_data.join("libraries");
@@ -273,7 +315,8 @@ pub async fn ensure_instance_provisioned(
 
     let downloader = Downloader::new_with_provider(
         provider,
-        false,
+        // With the mirror on, a mirror that fails falls back to the official server.
+        true,
         Duration::from_secs(10),
         Duration::from_secs(15),
         16,
@@ -352,6 +395,7 @@ pub async fn ensure_instance_provisioned(
                         ldr_ver,
                         &manifest,
                         &versions_dir,
+                        mirror_enabled,
                     )
                     .await
                     .map_err(super::ctx("E_LOADER_INSTALL_FAILED"))?,
@@ -427,19 +471,26 @@ pub async fn ensure_instance_provisioned(
     let allowed_libs = manifest.allowed_libraries(os_name, os_arch);
 
     let mut lib_tasks = Vec::new();
+    // Plain Maven libraries (Fabric/Quilt): their official URL, to look up the published SHA-1.
+    let mut maven_tasks: Vec<(String, DownloadTask)> = Vec::new();
     let mut native_jars = Vec::new();
 
     for lib in &allowed_libs {
         // Fabric/Quilt libraries are plain Maven coordinates without a `downloads` block.
-        if let Some(url) = lib.maven_download_url() {
-            let dest = libraries_dir.join(lib.get_relative_path());
+        if lib.downloads.is_none() {
+            // The name and repository come from a loader profile, so both are checked first.
+            let url = lib
+                .maven_download_url()
+                .ok_or_else(|| format!("E_LIBRARY_INVALID: {}", lib.name))?;
+            let dest = super::modpack::safe_rel_target(&libraries_dir, &lib.get_relative_path())?;
             if !dest.is_file() {
-                lib_tasks.push(DownloadTask {
-                    url,
+                let task = DownloadTask {
+                    url: MirrorManager::rewrite_url(&url, provider),
                     destination: dest.to_string_lossy().to_string(),
                     expected_sha1: None,
                     expected_size: None,
-                });
+                };
+                maven_tasks.push((url, task));
             }
         }
         if let Some(ref downloads) = lib.downloads {
@@ -489,6 +540,8 @@ pub async fn ensure_instance_provisioned(
             }
         }
     }
+
+    lib_tasks.extend(with_maven_sha1(maven_tasks).await);
 
     if !lib_tasks.is_empty() {
         let total_libs = lib_tasks.len() as u64;
@@ -687,7 +740,7 @@ fn extract_natives_excluding_meta_inf(jar_path: &Path, target_dir: &Path) -> Res
 
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = file.name().to_string();
+        let name = file.name().map(|n| n.to_string()).map_err(|e| e.to_string())?;
 
         if name.starts_with("META-INF") || name.ends_with('/') || name.contains("..") {
             continue;
@@ -755,6 +808,16 @@ mod tests {
         assert_eq!(native_classifier_key("osx", "arm64"), "natives-macos-arm64");
         assert_eq!(native_classifier_key("osx", "x64"), "natives-macos");
         assert_eq!(native_classifier_key("linux", "x64"), "natives-linux");
+    }
+
+    #[test]
+    fn sha1_file_parsing() {
+        let h = "29589B5F0123456789abcdef0123456789abcdef";
+        assert_eq!(parse_sha1_file(&format!("{h}\n")).as_deref(), Some(h.to_ascii_lowercase().as_str()));
+        assert_eq!(parse_sha1_file(&format!("{h}  file.jar")).as_deref(), Some(h.to_ascii_lowercase().as_str()));
+        assert!(parse_sha1_file("<html>404</html>").is_none());
+        assert!(parse_sha1_file("").is_none());
+        assert!(parse_sha1_file("zz589b5f0123456789abcdef0123456789abcdef").is_none());
     }
 
     #[test]

@@ -278,7 +278,7 @@ pub async fn workshop_execute_install_plan(
 
     let downloader = Downloader::new_with_provider(
         provider,
-        false,
+        true,
         Duration::from_secs(10),
         Duration::from_secs(15),
         8,

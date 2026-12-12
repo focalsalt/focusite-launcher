@@ -365,7 +365,7 @@ fn default_manifest(version: &str) -> VersionManifest {
 /// only end in a ClassNotFoundException the user cannot act on.
 fn read_manifest(path: &Path) -> Result<VersionManifest, String> {
     let broken = |e: String| format!("E_VERSION_FILE_BROKEN: {}: {}", path.display(), e);
-    let content = std::fs::read_to_string(path).map_err(|e| broken(e.to_string()))?;
+    let content = focusite_core::limits::read_text_capped(path, 32 * 1024 * 1024).map_err(|e| broken(e.to_string()))?;
     serde_json::from_str(&content).map_err(|e| broken(e.to_string()))
 }
 
