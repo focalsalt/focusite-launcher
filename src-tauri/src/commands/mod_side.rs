@@ -1,8 +1,7 @@
 //! Describes each mod of an instance: name and versions from the file; side from the file, then Modrinth by hash.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
@@ -10,7 +9,6 @@ use focusite_core::mod_side::{modrinth_side, read_jar_icon, read_jar_info, resol
 use focusite_modpacks::workshop::MODRINTH_API_BASE;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use sha1::{Digest, Sha1};
 
 use super::instance::{instance_root, is_mod_file, read_instance_config, validate_safe_id};
 
@@ -63,12 +61,6 @@ static SCANS: LazyLock<Mutex<HashMap<ScanKey, Scanned>>> = LazyLock::new(Default
 /// Answers by SHA-1, including "Modrinth does not know this file". Kept until the app closes.
 static MODRINTH: LazyLock<Mutex<HashMap<String, Remote>>> = LazyLock::new(Default::default);
 
-fn file_sha1(path: &Path) -> std::io::Result<String> {
-    let mut hasher = Sha1::new();
-    std::io::copy(&mut File::open(path)?, &mut hasher)?;
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
 fn scan_jar(path: PathBuf, loader: &str) -> Scanned {
     let meta = std::fs::metadata(&path).ok();
     let key = (
@@ -89,7 +81,7 @@ fn scan_jar(path: PathBuf, loader: &str) -> Scanned {
         info.side = None;
     }
     let final_side = matches!(info.side, Some(ModSide::Client | ModSide::Server));
-    let sha1 = if is_jar && !final_side { file_sha1(&path).ok() } else { None };
+    let sha1 = if is_jar && !final_side { focusite_core::hash::sha1_file(&path).ok().map(|(sha1, _)| sha1) } else { None };
     let scanned = Scanned { info, sha1, icon };
     if let Ok(mut cache) = SCANS.lock() {
         cache.insert(key, scanned.clone());

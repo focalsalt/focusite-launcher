@@ -6,7 +6,7 @@ import rehypeSanitize from "rehype-sanitize";
 import { openExternal } from "@/lib/openExternal";
 
 // Project pages mix markdown with raw HTML: parse it, then sanitize (no scripts/handlers). Links open externally.
-const components: Components = {
+const makeComponents = (baseUrl?: string): Components => ({
   a: ({ href, children }) => (
     <a
       href={href}
@@ -19,10 +19,17 @@ const components: Components = {
       {children}
     </a>
   ),
-  img: ({ src, alt }) =>
-    typeof src === "string" && /^https:\/\//i.test(src) ? (
-      <img src={src} alt={alt ?? ""} loading="lazy" className="my-2 max-w-full rounded-lg" />
-    ) : null,
+  img: ({ src, alt }) => {
+    let url = "";
+    try {
+      if (typeof src === "string") url = new URL(src, baseUrl).toString();
+    } catch {
+      /* invalid URL: dropped below */
+    }
+    return /^https:\/\//i.test(url) ? (
+      <img src={url} alt={alt ?? ""} loading="lazy" className="my-2 max-w-full rounded-lg" />
+    ) : null;
+  },
   h1: ({ children }) => <h3 className="mt-4 mb-2 text-base font-bold text-slate-100">{children}</h3>,
   h2: ({ children }) => <h4 className="mt-4 mb-2 text-sm font-bold text-slate-100">{children}</h4>,
   h3: ({ children }) => <h5 className="mt-3 mb-1.5 text-xs font-bold text-slate-200">{children}</h5>,
@@ -46,11 +53,11 @@ const components: Components = {
   ),
   th: ({ children }) => <th className="border border-white/10 px-2 py-1 text-left text-slate-200">{children}</th>,
   td: ({ children }) => <td className="border border-white/10 px-2 py-1">{children}</td>,
-};
+});
 
-export const Markdown: React.FC<{ children: string }> = ({ children }) => (
+export const Markdown: React.FC<{ children: string; baseUrl?: string }> = ({ children, baseUrl }) => (
   <div className="select-text break-words text-xs leading-relaxed text-slate-400">
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]} components={components}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw, rehypeSanitize]} components={makeComponents(baseUrl)}>
       {children}
     </ReactMarkdown>
   </div>
