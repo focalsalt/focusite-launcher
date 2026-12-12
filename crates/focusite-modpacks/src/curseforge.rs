@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use crate::mrpack::{extract_overrides_counted, open_zip, read_text, ExtractProgress};
+use crate::mrpack::{extract_overrides_counted, open_zip, read_text, ExtractProgress, ZipSource};
 use crate::ModpackError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,7 +88,7 @@ pub fn parse_modlist_html(html: &str) -> HashMap<String, String> {
 
 /// Reads `manifest.json` and the optional `modlist.html` (link -> mod name) without unpacking anything.
 pub fn read_curseforge_manifest(
-    archive_bytes: &[u8],
+    archive_bytes: impl ZipSource,
 ) -> Result<(CurseForgeManifest, HashMap<String, String>), ModpackError> {
     let mut zip = open_zip(archive_bytes)?;
     let content = read_text(&mut zip, "manifest.json")?
@@ -105,7 +105,7 @@ pub fn read_curseforge_manifest(
 /// Unpacks the overrides folder of a CurseForge modpack (named by the manifest, `overrides` by default)
 /// into `minecraft_dir`, with Zip-Slip protection and the archive size limits.
 pub fn unpack_curseforge_overrides(
-    archive_bytes: &[u8],
+    archive_bytes: impl ZipSource,
     manifest: &CurseForgeManifest,
     minecraft_dir: &Path,
 ) -> Result<Vec<PathBuf>, ModpackError> {
@@ -115,7 +115,7 @@ pub fn unpack_curseforge_overrides(
 /// Like [`unpack_curseforge_overrides`], reporting progress per extracted file; the last value is the number of
 /// skipped linked entries.
 pub fn unpack_curseforge_overrides_with(
-    archive_bytes: &[u8],
+    archive_bytes: impl ZipSource,
     manifest: &CurseForgeManifest,
     minecraft_dir: &Path,
     on_file: ExtractProgress,

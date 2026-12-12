@@ -24,11 +24,11 @@ export const manifestService = {
   /**
    * Fetches real version manifest list from Mojang or mirror.
    */
-  async getVersionManifest(mirror?: "official" | "bmclapi" | "mcbbs"): Promise<VersionManifestV2> {
+  async getVersionManifest(mirror?: "official" | "bmclapi"): Promise<VersionManifestV2> {
     const effectiveMirror =
       mirror ||
       (typeof window !== "undefined"
-        ? (localStorage.getItem("focusite_download_mirror") as "official" | "bmclapi" | "mcbbs") || "official"
+        ? (localStorage.getItem("focusite_download_mirror") as "official" | "bmclapi") || "official"
         : "official");
 
     try {

@@ -192,6 +192,34 @@ export const isUuid = isId;
 export const MAX_SYNC_IDS = 200;
 export const MAX_LAUNCHER_BODY_BYTES = 16 * 1024;
 
+/**
+ * The body as text, or `null` as soon as it is longer than `max` bytes. `Content-Length` is only what the sender
+ * claims (a chunked body has none), so the bytes that really arrive are counted, and reading stops at the limit.
+ */
+export async function readBodyCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export interface LoginBody {
   uuid: string;
   name: string;

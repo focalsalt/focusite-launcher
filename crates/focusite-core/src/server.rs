@@ -1,9 +1,7 @@
 //! Minecraft servers.dat NBT Parser and Editor.
 
 use std::fs;
-use std::io::Read;
 use std::path::Path;
-use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use crate::CoreError;
 
@@ -45,21 +43,11 @@ pub fn read_servers_dat(file_path: &Path) -> Result<Vec<ServerEntry>, CoreError>
         return Ok(Vec::new());
     }
 
-    let file_bytes = fs::read(file_path)?;
-    if file_bytes.is_empty() {
+    // Gzip when it is gzip, raw bytes otherwise; both sizes are limited.
+    let decompressed = crate::limits::read_nbt_file(file_path)?;
+    if decompressed.is_empty() {
         return Ok(Vec::new());
     }
-
-    // Try gzip decompressing first; fallback to raw bytes
-    let decompressed = {
-        let mut decoder = GzDecoder::new(&file_bytes[..]);
-        let mut buf = Vec::new();
-        if decoder.read_to_end(&mut buf).is_ok() {
-            buf
-        } else {
-            file_bytes
-        }
-    };
 
     let root: ServersDatRoot = fastnbt::from_bytes(&decompressed)
         .map_err(|e| CoreError::InvalidManifest(format!("Failed to parse servers.dat NBT: {}", e)))?;
@@ -81,16 +69,7 @@ pub fn read_servers_dat(file_path: &Path) -> Result<Vec<ServerEntry>, CoreError>
 /// Writes the servers list back to servers.dat in standard NBT format, preserving metadata.
 pub fn write_servers_dat(file_path: &Path, servers: &[ServerEntry]) -> Result<(), CoreError> {
     let existing_raw: Vec<RawServerEntry> = if file_path.is_file() {
-        if let Ok(file_bytes) = fs::read(file_path) {
-            let decompressed = {
-                let mut decoder = GzDecoder::new(&file_bytes[..]);
-                let mut buf = Vec::new();
-                if decoder.read_to_end(&mut buf).is_ok() {
-                    buf
-                } else {
-                    file_bytes
-                }
-            };
+        if let Ok(decompressed) = crate::limits::read_nbt_file(file_path) {
             fastnbt::from_bytes::<ServersDatRoot>(&decompressed)
                 .map(|r| r.servers)
                 .unwrap_or_default()

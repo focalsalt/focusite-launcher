@@ -81,6 +81,7 @@ export function instanceHandlers(storage: () => StorageLike): Handlers {
     },
 
     instance_folder_is_link: () => false,
+    world_backup_default_path: (a) => `${String(a.worldName)}_backup.zip`,
     watch_instance_files: () => false,
     get_instance_running_status: () => null,
     get_mod_sides: () => ({ modrinthFailed: false }),

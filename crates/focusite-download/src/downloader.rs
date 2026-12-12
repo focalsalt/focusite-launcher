@@ -18,9 +18,40 @@ use crate::DownloadError;
 
 const MAX_ATTEMPTS_PER_CANDIDATE: u32 = 3;
 
+/// Hosts a download without a SHA-1 may be redirected to (the origins, the BMCLAPI mirror and its CDN).
+const TRUSTED_REDIRECT_HOSTS: &[&str] = &[
+    "mojang.com", "minecraft.net", "minecraftforge.net", "neoforged.net", "fabricmc.net", "quiltmc.org",
+    "maven.org", "modrinth.com", "forgecdn.net", "curseforge.com", "github.com", "githubusercontent.com",
+    "bangbang93.com", "cernet.edu.cn", "sjtu.edu.cn",
+];
+
+fn is_trusted_host(host: &str) -> bool {
+    TRUSTED_REDIRECT_HOSTS.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|p| p.ends_with('.')))
+}
+
+fn build_client(trusted_only: bool) -> reqwest::Client {
+    reqwest::Client::builder()
+        // The BMCLAPI mirror's CDN (mirrors.cernet.edu.cn) answers 403 to a request without a User-Agent.
+        .user_agent(concat!("Focusite-Launcher/", env!("CARGO_PKG_VERSION")))
+        .pool_max_idle_per_host(32)
+        .connect_timeout(Duration::from_secs(15))
+        // A redirect may never downgrade to plain HTTP.
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            let ok = attempt.url().scheme() == "https"
+                && attempt.previous().len() < 10
+                && (!trusted_only || attempt.url().host_str().is_some_and(is_trusted_host));
+            if ok { attempt.follow() } else { attempt.stop() }
+        }))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 #[derive(Debug, Clone)]
 pub struct Downloader {
+    /// Follows redirects to any https host; only for files whose SHA-1 is known.
     client: reqwest::Client,
+    /// Follows redirects only to known download hosts; for files without a SHA-1.
+    strict_client: reqwest::Client,
     pub mirror_provider: MirrorProvider,
     pub allow_fallback: bool,
     official_timeout: Duration,
@@ -52,21 +83,9 @@ impl Downloader {
         fallback_timeout: Duration,
         concurrency_limit: usize,
     ) -> Self {
-        let client = reqwest::Client::builder()
-            .pool_max_idle_per_host(32)
-            .connect_timeout(Duration::from_secs(15))
-            // A redirect may never downgrade to plain HTTP.
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.url().scheme() == "https" && attempt.previous().len() < 10 {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            client,
+            client: build_client(false),
+            strict_client: build_client(true),
             mirror_provider,
             allow_fallback,
             official_timeout,
@@ -75,23 +94,15 @@ impl Downloader {
         }
     }
 
-    /// Generates candidate URLs ordered by priority.
-    /// Strictly respects the configured mirror provider without unauthorized cross-provider fallback.
+    /// Generates candidate URLs ordered by priority: the configured mirror first, then (when
+    /// `allow_fallback` is set) the original URL. Official mode never turns to a mirror.
     pub fn get_candidate_urls(&self, initial_url: &str) -> Vec<(String, Duration)> {
         let rewritten = MirrorManager::rewrite_url(initial_url, self.mirror_provider);
         let mut candidates = vec![(rewritten, self.official_timeout)];
 
-        // Only append fallback mirrors if explicitly enabled by configuration
-        if self.allow_fallback && self.mirror_provider == MirrorProvider::Official {
-            let bmclapi = MirrorManager::rewrite_url(initial_url, MirrorProvider::Bmclapi);
-            if bmclapi != candidates[0].0 {
-                candidates.push((bmclapi, self.fallback_timeout));
-            }
-
-            let mcbbs = MirrorManager::rewrite_url(initial_url, MirrorProvider::Mcbbs);
-            if mcbbs != candidates[0].0 && !candidates.iter().any(|(u, _)| u == &mcbbs) {
-                candidates.push((mcbbs, self.fallback_timeout));
-            }
+        // A mirror that fails or is unreachable falls back to the original (official) URL.
+        if self.allow_fallback && self.mirror_provider != MirrorProvider::Official && candidates[0].0 != initial_url {
+            candidates.push((initial_url.to_string(), self.fallback_timeout));
         }
 
         candidates
@@ -156,7 +167,7 @@ impl Downloader {
                 match &download_res {
                     Ok(()) => break,
                     // A checksum mismatch will not heal by retrying the same bytes.
-                    Err(DownloadError::ValidationFailed { .. }) => break,
+                    Err(DownloadError::ValidationFailed { .. } | DownloadError::SizeExceeded { .. } | DownloadError::RedirectBlocked { .. }) => break,
                     Err(e) => warn!("Attempt {} for {} failed: {}", attempt + 1, candidate_url, e),
                 }
                 let _ = fs::remove_file(&temp_dest).await;
@@ -200,18 +211,20 @@ impl Downloader {
         progress_tx: Option<&mpsc::Sender<DownloadProgress>>,
         task_id: &str,
     ) -> Result<(), DownloadError> {
+        // Redirects off the known hosts are only followed when the SHA-1 will vouch for the bytes.
+        let client = if expected_sha1.is_some() { &self.client } else { &self.strict_client };
         // Probe for Content-Length and Range support for files >= 4 MiB (skip probe if expected_size < threshold)
         let maybe_size = if let Some(sz) = expected_size {
             if sz < CHUNK_THRESHOLD_BYTES {
                 None
             } else {
-                probe_range_support(&self.client, candidate_url, timeout)
+                probe_range_support(client, candidate_url, timeout)
                     .await
                     .ok()
                     .flatten()
             }
         } else {
-            probe_range_support(&self.client, candidate_url, timeout)
+            probe_range_support(client, candidate_url, timeout)
                 .await
                 .ok()
                 .flatten()
@@ -223,7 +236,7 @@ impl Downloader {
         if should_chunk {
             let total_sz = maybe_size.unwrap();
             match download_file_chunked(
-                &self.client,
+                client,
                 candidate_url,
                 temp_dest,
                 total_sz,
@@ -241,10 +254,12 @@ impl Downloader {
                         candidate_url
                     );
                     self.stream_download(
+                        client,
                         candidate_url,
                         temp_dest,
                         timeout,
                         expected_sha1,
+                        expected_size,
                         progress_tx,
                         task_id,
                     )
@@ -254,10 +269,12 @@ impl Downloader {
             }
         } else {
             self.stream_download(
+                client,
                 candidate_url,
                 temp_dest,
                 timeout,
                 expected_sha1,
+                expected_size,
                 progress_tx,
                 task_id,
             )
@@ -267,14 +284,29 @@ impl Downloader {
 
     async fn stream_download(
         &self,
+        client: &reqwest::Client,
         url: &str,
         temp_dest: &Path,
         timeout: Duration,
         expected_sha1: Option<&str>,
+        expected_size: Option<u64>,
         progress_tx: Option<&mpsc::Sender<DownloadProgress>>,
         task_id: &str,
     ) -> Result<(), DownloadError> {
-        let resp = crate::within(timeout, self.client.get(url).send()).await?.error_for_status()?;
+        let resp = crate::within(timeout, client.get(url).send()).await?.error_for_status()?;
+        // The client stops at a redirect it does not trust and hands the 3xx answer back: that is not the file.
+        if resp.status().is_redirection() {
+            return Err(DownloadError::RedirectBlocked { url: url.to_string() });
+        }
+        let too_big = |n: u64| DownloadError::SizeExceeded {
+            path: temp_dest.to_string_lossy().to_string(),
+            limit: n,
+        };
+        if let Some((limit, len)) = expected_size.zip(resp.content_length()) {
+            if len > limit {
+                return Err(too_big(limit));
+            }
+        }
 
         let total_bytes = resp.content_length();
         let mut file = File::create(temp_dest).await?;
@@ -288,6 +320,9 @@ impl Downloader {
             hasher.update(&chunk);
             file.write_all(&chunk).await?;
             downloaded_bytes += chunk.len() as u64;
+            if expected_size.is_some_and(|limit| downloaded_bytes > limit) {
+                return Err(too_big(expected_size.unwrap_or(0)));
+            }
 
             // Throttle UI events to ~10/s; never block the download on a slow consumer.
             if let Some(tx) = progress_tx.filter(|_| last_report.elapsed() >= Duration::from_millis(100)) {
@@ -441,20 +476,80 @@ mod tests {
     }
 
     #[test]
-    fn test_candidate_generation_with_explicit_fallback() {
-        let dl = Downloader::new_with_provider(
-            MirrorProvider::Official,
-            true,
-            Duration::from_secs(3),
-            Duration::from_secs(10),
-            4,
-        );
-        let candidates = dl.get_candidate_urls("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
+    fn mirror_falls_back_to_the_official_url() {
+        let dl = Downloader::new_with_provider(MirrorProvider::Bmclapi, true, Duration::from_secs(3), Duration::from_secs(10), 4);
+        let c = dl.get_candidate_urls("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
+        assert_eq!(c.len(), 2);
+        assert_eq!(c[0], ("https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json".to_string(), Duration::from_secs(3)));
+        assert_eq!(c[1], ("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".to_string(), Duration::from_secs(10)));
+        // A URL the mirror does not rewrite has nothing to fall back to.
+        assert_eq!(dl.get_candidate_urls("https://cdn.modrinth.com/a.jar").len(), 1);
+        // Official mode never turns to a mirror, even with fallback allowed.
+        let off = Downloader::new_with_provider(MirrorProvider::Official, true, Duration::from_secs(3), Duration::from_secs(10), 4);
+        assert_eq!(off.get_candidate_urls("https://piston-meta.mojang.com/x").len(), 1);
+    }
 
-        assert_eq!(candidates.len(), 3);
-        assert_eq!(candidates[0].0, "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
-        assert_eq!(candidates[0].1, Duration::from_secs(3));
-        assert_eq!(candidates[1].0, "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json");
-        assert_eq!(candidates[1].1, Duration::from_secs(10));
+    #[test]
+    fn trusted_hosts_match_whole_labels() {
+        assert!(is_trusted_host("mirrors.cernet.edu.cn"));
+        assert!(is_trusted_host("cdn.modrinth.com"));
+        assert!(!is_trusted_host("evilmodrinth.com"));
+        assert!(!is_trusted_host("example.com"));
+    }
+
+    /// Http server answering every connection with `response`.
+    async fn serve_once(response: Vec<u8>) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // The probe (HEAD) and the download (GET) are separate connections.
+            while let Ok((mut s, _)) = listener.accept().await {
+                let response = response.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf).await;
+                    let _ = s.write_all(&response).await;
+                });
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn body_larger_than_expected_size_is_rejected() {
+        let mut resp = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        resp.extend(vec![b'x'; 5000]);
+        let addr = serve_once(resp).await;
+        let dl = Downloader::new(Duration::from_secs(2), Duration::from_secs(2), 1);
+        let dest = std::env::temp_dir().join(format!("fc_big_{}", std::process::id()));
+        let res = dl.download_file_with_size(&format!("http://{addr}/f"), &dest, None, Some(1000), None, "big").await;
+        assert!(matches!(res, Err(DownloadError::SizeExceeded { limit: 1000, .. })), "{res:?}");
+        assert!(!dest.exists());
+    }
+
+    #[tokio::test]
+    async fn redirect_off_trusted_hosts_needs_a_sha1() {
+        // https is required for a redirect to be followed at all, so the strict client stops at the 302
+        // for an untrusted target and the error status is returned.
+        let resp = b"HTTP/1.1 302 Found\r\nLocation: https://example.com/\r\nContent-Length: 0\r\n\r\n".to_vec();
+        let addr = serve_once(resp).await;
+        let dl = Downloader::new(Duration::from_secs(2), Duration::from_secs(2), 1);
+        let dest = std::env::temp_dir().join(format!("fc_redir_{}", std::process::id()));
+        let res = dl.download_file_with_size(&format!("http://{addr}/f"), &dest, None, None, None, "r").await;
+        assert!(res.is_err(), "{res:?}");
+        assert!(!dest.exists());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_answer_is_never_saved_as_the_file() {
+        let resp = b"HTTP/1.1 302 Found\r\nLocation: https://example.com/x\r\nContent-Length: 5\r\n\r\nmoved".to_vec();
+        let addr = serve_once(resp).await;
+        // Plain http redirect targets are never followed, so the 302 itself comes back.
+        let dl = Downloader::new(Duration::from_secs(2), Duration::from_secs(2), 1);
+        let dest = std::env::temp_dir().join(format!("fc_302_{}", std::process::id()));
+        let res = dl.download_file_with_size(&format!("http://{addr}/f"), &dest, None, None, None, "r").await;
+        assert!(matches!(res, Err(DownloadError::RedirectBlocked { .. })), "{res:?}");
+        assert!(!dest.exists());
     }
 }

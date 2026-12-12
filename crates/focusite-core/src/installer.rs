@@ -7,6 +7,8 @@ use crate::manifest::VersionManifest;
 use crate::CoreError;
 
 pub const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2/versions/loader";
+/// BMCLAPI's copy of the Fabric meta server. It has no Quilt copy (404).
+pub const FABRIC_META_MIRROR: &str = "https://bmclapi2.bangbang93.com/fabric-meta";
 pub const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3/versions/loader";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,11 +18,21 @@ pub struct LoaderInstallResult {
 }
 
 /// Fetches the Fabric loader version manifest profile JSON for the specified MC and Loader versions.
+/// With `mirror` the BMCLAPI copy is tried first; any failure there falls back to the official server.
 pub async fn fetch_fabric_profile(
     game_version: &str,
     loader_version: &str,
+    mirror: bool,
 ) -> Result<VersionManifest, CoreError> {
     let url = format!("{}/{}/{}/profile/json", FABRIC_META_URL, game_version, loader_version);
+    if mirror {
+        let mirrored = url.replacen("https://meta.fabricmc.net", FABRIC_META_MIRROR, 1);
+        info!("Fetching Fabric profile from {}", mirrored);
+        match VersionManifest::fetch_remote(&mirrored).await {
+            Ok(m) => return Ok(m),
+            Err(e) => tracing::warn!("Mirror failed ({e}), using the official Fabric meta"),
+        }
+    }
     info!("Fetching Fabric profile from {}", url);
     VersionManifest::fetch_remote(&url).await
 }
@@ -65,6 +77,7 @@ pub async fn install_meta_loader(
     loader_version: &str,
     vanilla_manifest: &VersionManifest,
     versions_dir: &Path,
+    mirror: bool,
 ) -> Result<VersionManifest, CoreError> {
     // Both strings come from the instance config (a modpack can set them) and end up in a URL and a folder name.
     check_version_part(game_version)?;
@@ -73,7 +86,7 @@ pub async fn install_meta_loader(
     let profile = if loader_type.eq_ignore_ascii_case("quilt") {
         fetch_quilt_profile(game_version, loader_version).await?
     } else {
-        fetch_fabric_profile(game_version, loader_version).await?
+        fetch_fabric_profile(game_version, loader_version, mirror).await?
     };
 
     let merged = profile.merge_parent(vanilla_manifest);
@@ -103,7 +116,7 @@ mod tests {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(install_meta_loader("fabric", game, loader, &vanilla, &dir))
+                .block_on(install_meta_loader("fabric", game, loader, &vanilla, &dir, false))
         };
         assert!(matches!(run("1.20.4", "../../x"), Err(CoreError::InvalidManifest(_))));
         assert!(matches!(run("1.20.4", "a/b"), Err(CoreError::InvalidManifest(_))));

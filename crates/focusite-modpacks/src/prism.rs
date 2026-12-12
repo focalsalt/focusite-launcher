@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::io::Read;
 use serde::{Deserialize, Serialize};
-use zip::ZipArchive;
 use crate::ModpackError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,9 +61,8 @@ impl PrismInstanceCfg {
 /// Size cap for the config and icon read from an untrusted archive.
 const MAX_SMALL_FILE: u64 = 8 * 1024 * 1024;
 
-pub fn extract_prism_metadata(archive_bytes: &[u8]) -> Result<(PrismInstanceCfg, Option<Vec<u8>>), ModpackError> {
-    let mut zip = ZipArchive::new(std::io::Cursor::new(archive_bytes))
-        .map_err(|e| ModpackError::InvalidArchive(format!("Failed to open zip archive: {}", e)))?;
+pub fn extract_prism_metadata(archive_bytes: impl crate::mrpack::ZipSource) -> Result<(PrismInstanceCfg, Option<Vec<u8>>), ModpackError> {
+    let mut zip = crate::mrpack::open_zip(archive_bytes)?;
 
     let mut cfg = PrismInstanceCfg {
         name: "Imported Instance".into(),
@@ -82,7 +80,7 @@ pub fn extract_prism_metadata(archive_bytes: &[u8]) -> Result<(PrismInstanceCfg,
 
     for i in 0..zip.len() {
         if let Ok(mut file) = zip.by_index(i) {
-            let name = file.name().replace('\\', "/");
+            let name = file.name().map(|n| n.replace('\\', "/")).map_err(|e| ModpackError::InvalidArchive(e.to_string()))?;
             if name.ends_with("instance.cfg") {
                 let mut content = String::new();
                 if (&mut file).take(MAX_SMALL_FILE).read_to_string(&mut content).is_ok() {

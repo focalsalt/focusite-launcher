@@ -30,6 +30,18 @@ pub fn diagnose_instance_log(instance_id: String) -> Result<DiagnosticResult, St
         });
     }
 
-    let content = std::fs::read_to_string(&log_file).map_err(super::ctx("E_INSTANCE_LOG_UNREADABLE"))?;
+    let content = read_log_tail(&log_file).map_err(super::ctx("E_INSTANCE_LOG_UNREADABLE"))?;
     Ok(DIAGNOSTIC_ENGINE.diagnose_structured(&content, ui_language::is_zh()))
+}
+
+/// The last 16 MiB of a log as text: a crash is at the end, and a huge file must not be read whole.
+fn read_log_tail(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 16 * 1024 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
+    let mut bytes = Vec::new();
+    file.take(TAIL).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

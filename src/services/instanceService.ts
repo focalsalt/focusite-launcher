@@ -349,6 +349,10 @@ export const instanceService = {
   /** Deletes a world save folder. */
   deleteInstanceWorld: (instanceId: string, folderName: string) => call<void>("delete_instance_world_cmd", { instanceId, folderName }),
 
+  /** A file path for the backup of a world, in a launcher folder outside the world (the save dialog starts there). */
+  worldBackupDefaultPath: (instanceId: string, worldName: string) =>
+    call<string>("world_backup_default_path", { instanceId, worldName }),
+
   /** Backs up a world into a zip file. */
   backupInstanceWorld: (instanceId: string, folderName: string, targetZipPath: string) =>
     call<void>("backup_instance_world_cmd", { instanceId, folderName, targetZipPath }),

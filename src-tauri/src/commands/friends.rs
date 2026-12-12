@@ -155,7 +155,10 @@ async fn launcher_login(
     uuid: &str,
 ) -> Result<String, String> {
     let (code, body) = worker_json(client, &cfg.server, "/launcher/challenge", serde_json::json!({})).await?;
-    let server_id = body["serverId"].as_str().filter(|_| code == 200).ok_or("E_CHALLENGE_REJECTED")?;
+    let server_id = body["serverId"]
+        .as_str()
+        .filter(|id| code == 200 && friends::is_challenge_id(id))
+        .ok_or("E_CHALLENGE_REJECTED")?;
     if body["verify"].as_bool() == Some(true) {
         // with_token reads the stored token itself and refreshes it once when Mojang rejects it.
         with_token(uuid, |token| async move { friends::session_join(client, &token, uuid, server_id).await }).await?;

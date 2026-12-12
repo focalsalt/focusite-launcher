@@ -13,7 +13,7 @@ use focusite_modpacks::curseforge::{
     read_curseforge_manifest, rescan_missing_mods as cf_rescan, unpack_curseforge_overrides_with, MissingModItem,
 };
 use focusite_modpacks::mrpack::{archive_unpacked_size, read_mrpack_index, unpack_mrpack_with};
-use focusite_modpacks::ModpackError;
+use focusite_modpacks::{ModpackError, ZipSource};
 use tauri::AppHandle;
 use super::import_support::{
     ensure_free_space, is_retryable, retry_delay, GroupProgress, JobSession, CANCELLED_MESSAGE, IMPORT_PROGRESS_EVENT, MAX_RETRIES,
@@ -86,7 +86,7 @@ struct CurseForgeFileHash {
     algo: u32,
 }
 
-/// The whole archive is held in memory, so a bigger file is only imported after the user confirmed it.
+/// A bigger pack takes long and a lot of disk space (it is read from the file, not held in memory), so it is only imported after the user confirmed it.
 const MAX_PACK_BYTES: u64 = 1024 * 1024 * 1024;
 /// Nothing above this is imported, confirmed or not.
 const HARD_MAX_PACK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -101,15 +101,13 @@ fn is_mrpack_path(path: &Path) -> bool {
     path.extension().map(|e| e.to_string_lossy().eq_ignore_ascii_case("mrpack")).unwrap_or(false)
 }
 
-fn archive_has(bytes: &[u8], name: &str) -> bool {
-    zip::ZipArchive::new(std::io::Cursor::new(bytes)).map(|mut z| z.by_name(name).is_ok()).unwrap_or(false)
+fn archive_has<S: ZipSource>(archive: S, name: &str) -> bool {
+    focusite_modpacks::mrpack::open_zip(archive).map(|mut z| z.by_name(name).is_ok()).unwrap_or(false)
 }
 
-/// Reads a local pack file, refusing missing and oversized ones. With a session the read reports byte progress
-/// and stops when the user cancels.
-async fn read_pack_file(path: &Path, session: Option<&JobSession>, allow_large: bool) -> Result<Vec<u8>, String> {
-    use tokio::io::AsyncReadExt;
-
+/// Opens a local pack file, refusing missing and oversized ones. The archive is read in place while it is
+/// imported, not loaded into memory first (a pack can be a few GiB).
+fn open_pack_file(path: &Path, session: Option<&JobSession>, allow_large: bool) -> Result<std::fs::File, String> {
     if !path.is_file() {
         return Err(format!("E_PACK_NOT_FOUND: {}", path.display()));
     }
@@ -120,25 +118,13 @@ async fn read_pack_file(path: &Path, session: Option<&JobSession>, allow_large: 
     if size > MAX_PACK_BYTES && !allow_large {
         return Err("E_PACK_NEEDS_CONFIRM".into());
     }
-    let read_err = |e: std::io::Error| format!("E_PACK_UNREADABLE: {}", e);
-    let mut file = tokio::fs::File::open(path).await.map_err(read_err)?;
-    let mut bytes = Vec::with_capacity(size as usize);
-    let mut buf = vec![0u8; 1024 * 1024];
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let started = std::time::Instant::now();
-    loop {
-        let n = file.read(&mut buf).await.map_err(read_err)?;
-        if n == 0 {
-            break;
-        }
-        bytes.extend_from_slice(&buf[..n]);
-        if let Some(s) = session {
-            s.check()?;
-            let speed = (bytes.len() as f64 / started.elapsed().as_secs_f64().max(0.001)) as u64;
-            s.emit_full("read", &name, bytes.len() as u64, size, speed, None);
-        }
+    let file = std::fs::File::open(path).map_err(|e| format!("E_PACK_UNREADABLE: {}", e))?;
+    if let Some(s) = session {
+        s.check()?;
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        s.emit_full("read", &name, size, size, 0, None);
     }
-    Ok(bytes)
+    Ok(file)
 }
 
 #[tauri::command]
@@ -155,14 +141,14 @@ pub async fn import_modpack(
     if path.is_dir() {
         return super::launcher_import::import_instance_dir(&session, path, custom_name).await;
     }
-    let archive_bytes = read_pack_file(&path, Some(&session), allow_large == Some(true)).await?;
+    let archive = open_pack_file(&path, Some(&session), allow_large == Some(true))?;
 
-    if archive_has(&archive_bytes, super::instance::INSTANCE_CONFIG_FILE) {
-        super::instance_transfer::import_focusite_zip(&session, &archive_bytes, custom_name).await
+    if archive_has(&archive, super::instance::INSTANCE_CONFIG_FILE) {
+        super::instance_transfer::import_focusite_zip(&session, &archive, custom_name).await
     } else if is_mrpack_path(&path) {
-        import_mrpack_internal(&session, &archive_bytes, custom_name, None).await
+        import_mrpack_internal(&session, &archive, custom_name, None).await
     } else {
-        import_curseforge_internal(&session, &archive_bytes, custom_name).await
+        import_curseforge_internal(&session, &archive, custom_name).await
     }
 }
 
@@ -175,7 +161,7 @@ pub async fn inspect_modpack_file(pack_path: String, custom_name: Option<String>
     }
     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     if size > MAX_PACK_BYTES && size <= HARD_MAX_PACK_BYTES {
-        // Not opened: reading it all just to describe it would cost as much memory as the import itself.
+        // Not opened: describing it means scanning a very large archive; the user confirms the import first.
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let name = trimmed_name(custom_name).unwrap_or(name);
         return Ok(PackInspection {
@@ -187,12 +173,12 @@ pub async fn inspect_modpack_file(pack_path: String, custom_name: Option<String>
             ..Default::default()
         });
     }
-    let bytes = read_pack_file(&path, None, false).await?;
+    let file = open_pack_file(&path, None, false)?;
     let is_mrpack = is_mrpack_path(&path);
-    super::blocking(move || inspect_archive(&bytes, is_mrpack, trimmed_name(custom_name))).await
+    super::blocking(move || inspect_archive(&file, is_mrpack, trimmed_name(custom_name))).await
 }
 
-fn inspect_archive(bytes: &[u8], is_mrpack: bool, custom_name: Option<String>) -> Result<PackInspection, String> {
+fn inspect_archive<S: ZipSource + Copy>(bytes: S, is_mrpack: bool, custom_name: Option<String>) -> Result<PackInspection, String> {
     let folder_for = |name: &str| unique_folder_name(&get_instances_dir(), name);
     if archive_has(bytes, super::instance::INSTANCE_CONFIG_FILE) {
         return super::instance_transfer::inspect_focusite_zip(bytes, custom_name);
@@ -327,22 +313,15 @@ pub async fn import_modrinth_modpack(
 
     let sha1 = file.hashes.get("sha1").map(String::as_str).ok_or("E_PACK_NO_HASH")?;
     let temp = std::env::temp_dir().join(format!("fc_modpack_{}.mrpack", uuid::Uuid::new_v4()));
-    let bytes = download_pack(&session, &file.url, &temp, Some(sha1)).await;
-    // The temp file goes away on every path, including failure and cancellation.
-    let read = match bytes {
-        Ok(()) => tokio::fs::read(&temp).await.map_err(super::ctx("E_PACK_DOWNLOAD_FAILED")),
+    let downloaded = download_pack(&session, &file.url, &temp, Some(sha1)).await;
+    // The pack is imported from the temp file itself; the file goes away on every path, including failure and
+    // cancellation (the handle is closed first: Windows cannot delete an open file).
+    let result = match downloaded {
+        Ok(()) => import_downloaded_pack(&session, &temp, custom_name, icon_url.as_deref()).await,
         Err(e) => Err(e),
     };
     let _ = tokio::fs::remove_file(&temp).await;
-    let bytes = read?;
-
-    // The project's own icon, for packs that do not carry one.
-    let icon = match icon_url.as_deref().filter(|u| !u.is_empty()) {
-        Some(url) => fetch_icon_png(url).await,
-        None => None,
-    };
-    session.check()?;
-    import_mrpack_internal(&session, &bytes, custom_name, icon).await
+    result
 }
 
 /// Downloads one file with byte progress, stopping as soon as the user cancels.
@@ -377,11 +356,28 @@ pub(super) fn create_pack_instance_dir(name: &str) -> Result<(String, PathBuf), 
     Ok((instance_id, inst_dir))
 }
 
+/// Imports a pack downloaded to `temp` (the file is closed again before this returns).
+async fn import_downloaded_pack(
+    session: &JobSession,
+    temp: &Path,
+    custom_name: Option<String>,
+    icon_url: Option<&str>,
+) -> Result<ModpackImportResult, String> {
+    let file = std::fs::File::open(temp).map_err(super::ctx("E_PACK_DOWNLOAD_FAILED"))?;
+    // The project's own icon, for packs that do not carry one.
+    let icon = match icon_url.filter(|u| !u.is_empty()) {
+        Some(url) => fetch_icon_png(url).await,
+        None => None,
+    };
+    session.check()?;
+    import_mrpack_internal(session, &file, custom_name, icon).await
+}
+
 /// Copies the pack's own icon (or a Prism icon) to `icon.png` and records its source in `cfg`.
-fn set_pack_icon(archive_bytes: &[u8], inst_dir: &Path, cfg: &mut InstanceDiskConfig) -> bool {
+fn set_pack_icon<S: ZipSource + Copy>(archive_bytes: S, inst_dir: &Path, cfg: &mut InstanceDiskConfig) -> bool {
     const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
     let mut found: Option<(Vec<u8>, &str)> = None;
-    if let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)) {
+    if let Ok(mut zip) = focusite_modpacks::mrpack::open_zip(archive_bytes) {
         for icon_name in ["icon.png", "logo.png", "modpack.png", "cover.png"] {
             let Ok(file) = zip.by_name(icon_name) else { continue };
             let mut buf = Vec::new();
@@ -463,7 +459,12 @@ type JobFn = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>> + S
 /// Rejects a pack-relative path that is absolute, has a drive or `..`, or would land outside `base`.
 pub(super) fn safe_rel_target(base: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel = rel.replace('\\', "/");
-    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|part| part == "..") || rel.contains(':') {
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.split('/').any(|part| part == "..")
+        || rel.contains(':')
+        || rel.split('/').any(focusite_core::instance_path::is_unsafe_component)
+    {
         return Err(format!("E_PACK_UNSAFE_PATH: {}", rel));
     }
     let target = base.join(&rel);
@@ -664,9 +665,9 @@ fn unpack_error(session: &JobSession, what: &str, e: ModpackError) -> String {
 }
 
 /// `fallback_icon` (PNG bytes) is used when the archive carries no icon of its own.
-async fn import_mrpack_internal(
+async fn import_mrpack_internal<S: ZipSource + Copy + Send + Sync>(
     session: &JobSession,
-    archive_bytes: &[u8],
+    archive_bytes: S,
     custom_name: Option<String>,
     fallback_icon: Option<Vec<u8>>,
 ) -> Result<ModpackImportResult, String> {
@@ -691,6 +692,7 @@ async fn import_mrpack_internal(
     ensure_free_space(&get_instances_dir(), (download + unpacked) / 10 * 12)?;
     session.check()?;
 
+    super::instance::check_version_fields(&mc_version, &loader, loader_version.as_deref())?;
     let name = trimmed_name(custom_name).unwrap_or_else(|| index.name.clone());
     // A pack never lands in an existing instance: the folder name is made unique.
     let (instance_id, inst_dir) = create_pack_instance_dir(&name)?;
@@ -993,9 +995,9 @@ fn curseforge_loader_of(manifest: &focusite_modpacks::CurseForgeManifest) -> (St
         .unwrap_or_else(|| ("Vanilla".to_string(), None))
 }
 
-async fn import_curseforge_internal(
+async fn import_curseforge_internal<S: ZipSource + Copy + Send + Sync>(
     session: &JobSession,
-    archive_bytes: &[u8],
+    archive_bytes: S,
     custom_name: Option<String>,
 ) -> Result<ModpackImportResult, String> {
     session.emit("read", "", 0, 0);
@@ -1010,6 +1012,7 @@ async fn import_curseforge_internal(
     ensure_free_space(&get_instances_dir(), estimate / 10 * 12)?;
     session.check()?;
 
+    super::instance::check_version_fields(&mc_version, &loader, loader_version.as_deref())?;
     let name = trimmed_name(custom_name).unwrap_or_else(|| manifest.name.clone());
     let (instance_id, inst_dir) = create_pack_instance_dir(&name)?;
     let mc_dir = inst_dir.join("minecraft");
@@ -1357,6 +1360,10 @@ mod tests {
         for bad in ["", "/etc/x", "../x", "a/../x", "a\\..\\x", "C:/x", "mods/a:b.jar"] {
             assert!(safe_rel_target(base, bad).is_err(), "{bad} must be rejected");
         }
+        // Names Windows would turn into a device, a data stream or a different file.
+        for bad in ["mods/CON", "config/nul.txt", "mods/a.jar.", "mods/a.jar ", "mods/COM1.cfg"] {
+            assert!(safe_rel_target(base, bad).is_err(), "{bad} must be rejected");
+        }
         // A double dot inside a name is not a parent reference.
         assert_eq!(safe_rel_target(base, "mods/foo..bar.jar").unwrap(), base.join("mods/foo..bar.jar"));
     }
@@ -1437,9 +1444,9 @@ mod tests {
         let info = run(inspect_modpack_file(path.to_string_lossy().to_string(), None)).unwrap();
         assert!(info.large);
         assert_eq!(info.size_bytes, MAX_PACK_BYTES + 1);
-        assert!(run(read_pack_file(&path, None, false)).unwrap_err().contains("E_PACK_NEEDS_CONFIRM"));
+        assert!(open_pack_file(&path, None, false).unwrap_err().contains("E_PACK_NEEDS_CONFIRM"));
         std::fs::File::create(&path).unwrap().set_len(HARD_MAX_PACK_BYTES + 1).unwrap();
-        assert!(run(read_pack_file(&path, None, true)).unwrap_err().contains("E_PACK_TOO_LARGE"));
+        assert!(open_pack_file(&path, None, true).unwrap_err().contains("E_PACK_TOO_LARGE"));
         let _ = std::fs::remove_file(path);
     }
 

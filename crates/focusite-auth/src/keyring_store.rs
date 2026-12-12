@@ -11,8 +11,130 @@ pub const SERVICE_NAME: &str = "com.focusite.launcher";
 
 /// Max characters per keyring entry (Windows allows 2560); kept well below it.
 const CHUNK_SIZE: usize = 1000;
-/// Prefix of the main entry's value when the real value is split across `{id}#0`, `{id}#1`, ...
+/// Prefix of the main entry's value when the real value is split across `{id}#0`, `{id}#1`, ... (older layout).
 const CHUNK_MARKER: &str = "\u{1}chunks:";
+/// Current layout: `\u{1}chunks2:<generation>:<count>`, parts in `{id}#<generation>#0`, `{id}#<generation>#1`, ...
+/// A new save writes its parts under a new generation and only then repoints the main entry, so a failed save
+/// leaves the previous value whole.
+const CHUNK_MARKER_V2: &str = "\u{1}chunks2:";
+
+/// How a stored value is laid out, read from the main entry's value.
+#[derive(Debug, PartialEq, Eq)]
+enum Layout {
+    Single,
+    /// Parts `{id}#{i}`.
+    Chunks(usize),
+    /// Parts `{id}#{generation}#{i}`.
+    Generation(String, usize),
+}
+
+impl Layout {
+    fn parse(main: &str) -> Self {
+        if let Some(rest) = main.strip_prefix(CHUNK_MARKER_V2) {
+            if let Some((generation, n)) = rest.split_once(':') {
+                if let Ok(n) = n.parse() {
+                    return Layout::Generation(generation.to_string(), n);
+                }
+            }
+        }
+        match main.strip_prefix(CHUNK_MARKER).and_then(|n| n.parse().ok()) {
+            Some(n) if n > 0 => Layout::Chunks(n),
+            _ => Layout::Single,
+        }
+    }
+
+    fn part_names(&self, account_id: &str) -> Vec<String> {
+        match self {
+            Layout::Single => Vec::new(),
+            Layout::Chunks(n) => (0..*n).map(|i| format!("{account_id}#{i}")).collect(),
+            Layout::Generation(g, n) => (0..*n).map(|i| format!("{account_id}#{g}#{i}")).collect(),
+        }
+    }
+}
+
+/// Where entries are kept. The OS credential store in the app; a stand-in that can fail in the tests.
+trait Backend {
+    fn read(&self, name: &str) -> Result<Option<String>, AuthError>;
+    fn write(&self, name: &str, value: &str) -> Result<(), AuthError>;
+    fn delete(&self, name: &str);
+}
+
+struct OsBackend;
+
+impl Backend for OsBackend {
+    fn read(&self, name: &str) -> Result<Option<String>, AuthError> {
+        CredentialStore::read_entry(name)
+    }
+    fn write(&self, name: &str, value: &str) -> Result<(), AuthError> {
+        CredentialStore::write_entry(name, value)
+    }
+    fn delete(&self, name: &str) {
+        if let Ok(e) = CredentialStore::entry(name) {
+            let _ = e.delete_credential();
+        }
+    }
+}
+
+fn new_generation() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos:x}")
+}
+
+fn delete_parts(be: &dyn Backend, names: &[String]) {
+    for name in names {
+        be.delete(name);
+    }
+}
+
+fn save_with(be: &dyn Backend, account_id: &str, token: &str) -> Result<(), AuthError> {
+    let old = be.read(account_id).ok().flatten().map(|m| Layout::parse(&m).part_names(account_id));
+    let chars: Vec<char> = token.chars().collect();
+    if chars.len() <= CHUNK_SIZE {
+        be.write(account_id, token)?;
+    } else {
+        let generation = new_generation();
+        let chunks: Vec<String> = chars.chunks(CHUNK_SIZE).map(|c| c.iter().collect()).collect();
+        let layout = Layout::Generation(generation.clone(), chunks.len());
+        let names = layout.part_names(account_id);
+        let written = names
+            .iter()
+            .zip(&chunks)
+            .try_for_each(|(name, chunk)| be.write(name, chunk))
+            .and_then(|_| be.write(account_id, &format!("{CHUNK_MARKER_V2}{generation}:{}", chunks.len())));
+        if let Err(e) = written {
+            delete_parts(be, &names);
+            return Err(e);
+        }
+    }
+    // The new value is in place; the parts of the old one are no longer referenced.
+    if let Some(old) = old {
+        let current = be.read(account_id).ok().flatten().map(|m| Layout::parse(&m).part_names(account_id)).unwrap_or_default();
+        delete_parts(be, &old.into_iter().filter(|n| !current.contains(n)).collect::<Vec<_>>());
+    }
+    Ok(())
+}
+
+fn get_with(be: &dyn Backend, account_id: &str) -> Result<Option<String>, AuthError> {
+    let Some(main) = be.read(account_id)? else {
+        return Ok(None);
+    };
+    let layout = Layout::parse(&main);
+    if layout == Layout::Single {
+        return Ok(Some(main));
+    }
+    let mut out = String::new();
+    for name in layout.part_names(account_id) {
+        match be.read(&name)? {
+            Some(part) => out.push_str(&part),
+            // A missing part means the value is incomplete; treat it as not stored.
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(out))
+}
 
 pub struct CredentialStore;
 
@@ -36,37 +158,19 @@ impl CredentialStore {
             .map_err(|e| AuthError::KeyringError(format!("Failed to set keyring password: {}", e)))
     }
 
-    /// Number of extra chunk entries a stored value was split into (0 when it fits in one entry).
-    fn chunk_count(main: &str) -> usize {
-        main.strip_prefix(CHUNK_MARKER).and_then(|n| n.parse().ok()).unwrap_or(0)
-    }
-
-    /// Removes the chunk entries recorded in the main entry's value.
+    /// Removes the part entries a main entry's value points to.
     fn delete_chunks(account_id: &str, main: &str) {
-        for i in 0..Self::chunk_count(main) {
-            if let Ok(e) = Self::entry(&format!("{account_id}#{i}")) {
-                let _ = e.delete_credential();
-            }
-        }
+        delete_parts(&OsBackend, &Layout::parse(main).part_names(account_id));
     }
 
     /// Saves an authentication token into the OS secure credential store.
     ///
     /// Windows Credential Manager rejects values over 2560 characters, and a Minecraft token plus a
-    /// Microsoft refresh token exceeds that, so longer values are split across several entries.
+    /// Microsoft refresh token exceeds that, so longer values are split across several entries. The previous
+    /// value stays whole until the new one is complete: a failure part-way (a locked keychain, a full store)
+    /// loses nothing.
     pub fn save_token(account_id: &str, token: &str) -> Result<(), AuthError> {
-        if let Ok(Some(old)) = Self::read_entry(account_id) {
-            Self::delete_chunks(account_id, &old);
-        }
-        let chars: Vec<char> = token.chars().collect();
-        if chars.len() <= CHUNK_SIZE {
-            return Self::write_entry(account_id, token);
-        }
-        let chunks: Vec<String> = chars.chunks(CHUNK_SIZE).map(|c| c.iter().collect()).collect();
-        for (i, chunk) in chunks.iter().enumerate() {
-            Self::write_entry(&format!("{account_id}#{i}"), chunk)?;
-        }
-        Self::write_entry(account_id, &format!("{CHUNK_MARKER}{}", chunks.len()))
+        save_with(&OsBackend, account_id, token)
     }
 
     /// Saves full authentication bundle (Minecraft token and Microsoft refresh token).
@@ -86,22 +190,7 @@ impl CredentialStore {
     ///
     /// Returns `Ok(None)` if no entry exists for this account.
     pub fn get_token(account_id: &str) -> Result<Option<String>, AuthError> {
-        let Some(main) = Self::read_entry(account_id)? else {
-            return Ok(None);
-        };
-        let n = Self::chunk_count(&main);
-        if n == 0 {
-            return Ok(Some(main));
-        }
-        let mut out = String::new();
-        for i in 0..n {
-            match Self::read_entry(&format!("{account_id}#{i}"))? {
-                Some(part) => out.push_str(&part),
-                // A missing part means the value is incomplete; treat it as not stored.
-                None => return Ok(None),
-            }
-        }
-        Ok(Some(out))
+        get_with(&OsBackend, account_id)
     }
 
     /// Retrieves credentials tuple (mc_access_token, Option<ms_refresh_token>).
@@ -180,5 +269,109 @@ mod tests {
         assert_eq!(got_refresh.as_deref(), Some(refresh.as_str()));
         CredentialStore::delete_token(&test_account).expect("Delete should succeed");
         assert_eq!(CredentialStore::get_token(&test_account).unwrap(), None);
+    }
+
+    #[test]
+    fn layouts_parse_and_name_their_parts() {
+        assert_eq!(Layout::parse("plain token"), Layout::Single);
+        assert_eq!(Layout::parse("\u{1}chunks:3"), Layout::Chunks(3));
+        assert_eq!(Layout::parse("\u{1}chunks2:abc:2"), Layout::Generation("abc".into(), 2));
+        assert_eq!(Layout::parse("\u{1}chunks:x"), Layout::Single);
+        assert_eq!(Layout::Chunks(2).part_names("a"), ["a#0", "a#1"]);
+        assert_eq!(Layout::Generation("g".into(), 2).part_names("a"), ["a#g#0", "a#g#1"]);
+    }
+
+    #[test]
+    fn value_saved_in_the_old_layout_is_still_read_and_is_cleaned_on_the_next_save() {
+        let id = format!("test_acc_{}", uuid::Uuid::new_v4());
+        let old: String = "o".repeat(2500);
+        for (i, part) in old.as_bytes().chunks(CHUNK_SIZE).enumerate() {
+            CredentialStore::write_entry(&format!("{id}#{i}"), std::str::from_utf8(part).unwrap()).unwrap();
+        }
+        CredentialStore::write_entry(&id, &format!("{CHUNK_MARKER}3")).unwrap();
+        assert_eq!(CredentialStore::get_token(&id).unwrap().as_deref(), Some(old.as_str()));
+
+        let new = "n".repeat(3500);
+        CredentialStore::save_token(&id, &new).unwrap();
+        assert_eq!(CredentialStore::get_token(&id).unwrap().as_deref(), Some(new.as_str()));
+        for i in 0..3 {
+            assert_eq!(CredentialStore::read_entry(&format!("{id}#{i}")).unwrap(), None, "old part {i} must be gone");
+        }
+        CredentialStore::delete_token(&id).unwrap();
+        assert_eq!(CredentialStore::get_token(&id).unwrap(), None);
+    }
+
+    #[test]
+    fn parts_written_by_a_save_that_never_finished_do_not_disturb_the_stored_value() {
+        let id = format!("test_acc_{}", uuid::Uuid::new_v4());
+        let first = "a".repeat(2200);
+        CredentialStore::save_token(&id, &first).unwrap();
+        // A later save wrote some parts of a new generation, then stopped before the main entry.
+        CredentialStore::write_entry(&format!("{id}#deadbeef#0"), &"z".repeat(CHUNK_SIZE)).unwrap();
+        assert_eq!(CredentialStore::get_token(&id).unwrap().as_deref(), Some(first.as_str()));
+        // A short value replaces a long one and removes its parts.
+        CredentialStore::save_token(&id, "short").unwrap();
+        assert_eq!(CredentialStore::get_token(&id).unwrap().as_deref(), Some("short"));
+        CredentialStore::delete_token(&id).unwrap();
+        delete_parts(&OsBackend, &[format!("{id}#deadbeef#0")]);
+    }
+
+    /// In-memory entries; `fail_after` writes succeed, then every write fails.
+    struct Fake {
+        map: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+        writes_left: std::cell::Cell<usize>,
+    }
+
+    impl Fake {
+        fn new(fail_after: usize) -> Self {
+            Fake { map: Default::default(), writes_left: std::cell::Cell::new(fail_after) }
+        }
+    }
+
+    impl Backend for Fake {
+        fn read(&self, name: &str) -> Result<Option<String>, AuthError> {
+            Ok(self.map.borrow().get(name).cloned())
+        }
+        fn write(&self, name: &str, value: &str) -> Result<(), AuthError> {
+            if self.writes_left.get() == 0 {
+                return Err(AuthError::KeyringError("store is locked".into()));
+            }
+            self.writes_left.set(self.writes_left.get() - 1);
+            self.map.borrow_mut().insert(name.into(), value.into());
+            Ok(())
+        }
+        fn delete(&self, name: &str) {
+            self.map.borrow_mut().remove(name);
+        }
+    }
+
+    #[test]
+    fn a_save_that_fails_at_any_write_keeps_the_previous_value_and_leaves_no_parts() {
+        let old = "o".repeat(2500);
+        let new = "n".repeat(4200);
+        // The new value takes 5 parts plus the main entry: fail at each of those writes in turn.
+        for ok_writes in 0..6 {
+            let be = Fake::new(usize::MAX);
+            save_with(&be, "acc", &old).unwrap();
+            let entries_before = be.map.borrow().len();
+            be.writes_left.set(ok_writes);
+            assert!(save_with(&be, "acc", &new).is_err(), "{ok_writes}");
+            assert_eq!(get_with(&be, "acc").unwrap().as_deref(), Some(old.as_str()), "{ok_writes}: old value must survive");
+            assert_eq!(be.map.borrow().len(), entries_before, "{ok_writes}: no part of the failed save may remain");
+        }
+        // And it works when nothing fails.
+        let be = Fake::new(usize::MAX);
+        save_with(&be, "acc", &old).unwrap();
+        save_with(&be, "acc", &new).unwrap();
+        assert_eq!(get_with(&be, "acc").unwrap().as_deref(), Some(new.as_str()));
+        assert_eq!(be.map.borrow().len(), 1 + 5, "main entry and the 5 parts of the new value only");
+    }
+
+    #[test]
+    fn a_failed_first_save_leaves_nothing() {
+        let be = Fake::new(2);
+        assert!(save_with(&be, "acc", &"x".repeat(3000)).is_err());
+        assert!(be.map.borrow().is_empty());
+        assert_eq!(get_with(&be, "acc").unwrap(), None);
     }
 }

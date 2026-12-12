@@ -22,6 +22,12 @@ pub enum DownloadError {
     #[error("HTTP Range not supported by server for {url}")]
     RangeNotSupported { url: String },
 
+    #[error("The server redirected {url} somewhere that is not trusted for a file without a SHA-1")]
+    RedirectBlocked { url: String },
+
+    #[error("Download of {path} is larger than the expected {limit} bytes")]
+    SizeExceeded { path: String, limit: u64 },
+
     #[error("SHA-1 validation failed for {path}: expected {expected}, got {actual}")]
     ValidationFailed {
         path: String,

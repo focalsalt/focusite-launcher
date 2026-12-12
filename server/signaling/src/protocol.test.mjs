@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  readBodyCapped,
   allowMessage,
   allowWithin,
   MAX_CHAT_CHARS,
@@ -148,4 +149,35 @@ test("logins are refused unless the proxy is set up or unverified logins are all
   assert.equal(loginCheck({ ALLOW_UNVERIFIED_LOGINS: "true" }), "refuse");
   assert.equal(loginCheck({ ALLOW_UNVERIFIED_LOGINS: "1" }), "unverified");
   assert.equal(loginCheck({ VERIFY_URL: "https://proxy", VERIFY_KEY: "k", ALLOW_UNVERIFIED_LOGINS: "1" }), "verify");
+});
+
+const streamOf = (...parts) =>
+  new ReadableStream({
+    start(c) {
+      for (const p of parts) c.enqueue(typeof p === "string" ? new TextEncoder().encode(p) : p);
+      c.close();
+    },
+  });
+
+test("readBodyCapped counts the bytes that arrive, not what the sender claims", async () => {
+  assert.equal(await readBodyCapped(null, 10), "");
+  assert.equal(await readBodyCapped(streamOf("hello"), 10), "hello");
+  assert.equal(await readBodyCapped(streamOf("12345", "67890"), 10), "1234567890", "exactly the limit passes");
+  assert.equal(await readBodyCapped(streamOf("12345", "678901"), 10), null, "one byte over is refused");
+  assert.equal(await readBodyCapped(streamOf(new Uint8Array(5 * 1024 * 1024)), 16 * 1024), null, "a 5 MiB body is refused");
+  // Bytes, not characters: 4 three-byte characters are 12 bytes.
+  assert.equal(await readBodyCapped(streamOf("玩家名稱"), 10), null);
+  assert.equal(await readBodyCapped(streamOf("玩家名"), 10), "玩家名");
+});
+
+test("readBodyCapped stops reading once the limit is passed", async () => {
+  let pulled = 0;
+  const endless = new ReadableStream({
+    pull(c) {
+      pulled++;
+      c.enqueue(new Uint8Array(1024));
+    },
+  });
+  assert.equal(await readBodyCapped(endless, 4096), null);
+  assert.ok(pulled < 20, `pulled ${pulled} chunks of an endless body`);
 });

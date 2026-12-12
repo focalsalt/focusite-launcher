@@ -18,7 +18,7 @@ export const loaderService = {
   async getLoaderVersions(
     loader: LoaderType,
     mcVersion: string,
-    mirror?: "official" | "bmclapi" | "mcbbs"
+    mirror?: "official" | "bmclapi"
   ): Promise<LoaderVersionOption[]> {
     if (loader === "Vanilla" || loader === "Custom") {
       return [];

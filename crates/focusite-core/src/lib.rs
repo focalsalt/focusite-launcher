@@ -8,6 +8,7 @@ pub mod instance_config;
 pub mod instance_path;
 pub mod java;
 pub mod lease;
+pub mod limits;
 pub mod manifest;
 pub mod mod_side;
 pub mod process;
@@ -19,7 +20,7 @@ pub mod world;
 pub use args::{build_launch_arguments, LaunchContext, QuickPlayTarget};
 pub use server::{read_servers_dat, write_servers_dat, ServerEntry};
 pub use slp::{ping_minecraft_server, ServerPingResult};
-pub use world::{backup_world, delete_world, list_instance_worlds, parse_level_dat, rename_world, WorldSummary};
+pub use world::{backup_world, path_is_inside_world, delete_world, list_instance_worlds, parse_level_dat, rename_world, WorldSummary};
 
 /// HTTP client for metadata requests. Connect and read time limits only: a total limit would fail
 /// the large version manifest on a slow connection even while data keeps arriving.
