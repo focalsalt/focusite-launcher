@@ -1,6 +1,7 @@
 //! Focusite Core: Minecraft manifest parsing, JVM argument building, and process management.
 
 pub mod args;
+pub mod hash;
 pub mod instance;
 pub mod installer;
 pub mod instance_config;

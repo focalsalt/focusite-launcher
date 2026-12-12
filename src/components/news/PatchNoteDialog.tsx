@@ -5,8 +5,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { newsService, LauncherPatchNoteItem } from "@/services/newsService";
-import { sanitizeHtml } from "@/lib/sanitizeHtml";
-import { openExternal } from "@/lib/openExternal";
+import { Markdown } from "@/components/ui/Markdown";
 import { useI18n } from "@/i18n";
 import { useLastValue } from "@/lib/useExitMount";
 
@@ -30,7 +29,7 @@ export const PatchNoteDialog: React.FC<PatchNoteDialogProps> = ({ patch: patchPr
     newsService
       .getPatchNoteBody(patch)
       .then((body) => {
-        if (!cancelled) setHtml(sanitizeHtml(body, "https://launchercontent.mojang.com/"));
+        if (!cancelled) setHtml(body);
       })
       .catch(() => {
         if (!cancelled) setError(t.news.patchLoadFailed);
@@ -39,15 +38,6 @@ export const PatchNoteDialog: React.FC<PatchNoteDialogProps> = ({ patch: patchPr
       cancelled = true;
     };
   }, [patch]);
-
-  // Links inside the rendered HTML must open in the system browser.
-  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const anchor = (e.target as HTMLElement).closest("a");
-    if (anchor) {
-      e.preventDefault();
-      void openExternal(anchor.getAttribute("href") ?? "");
-    }
-  };
 
   return (
     <Dialog open={!!patchProp} onOpenChange={(open) => !open && onClose()}>
@@ -99,11 +89,7 @@ export const PatchNoteDialog: React.FC<PatchNoteDialogProps> = ({ patch: patchPr
               <Skeleton className="h-4 w-4/6 bg-white/10" />
             </div>
           ) : (
-            <div
-              onClick={handleClick}
-              className="select-text space-y-2 text-xs leading-relaxed text-slate-300 [&_a]:text-brand-light [&_a]:underline [&_code]:font-mono [&_code]:text-success-300 [&_h1]:text-sm [&_h1]:font-bold [&_h1]:text-white [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-white [&_h3]:font-semibold [&_h3]:text-slate-100 [&_img]:max-w-full [&_img]:rounded-lg [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5"
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
+            <Markdown baseUrl="https://launchercontent.mojang.com/">{html}</Markdown>
           )}
         </ScrollArea>
       </DialogContent>

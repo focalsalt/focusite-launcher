@@ -48,20 +48,7 @@ pub struct ShareSpecDto {
 }
 
 pub fn sha1_file(path: &Path) -> Result<(String, u64), String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
-    let mut hasher = Sha1::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
-    Ok((hasher.finalize().iter().map(|b| format!("{b:02x}")).collect(), size))
+    focusite_core::hash::sha1_file(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))
 }
 
 /// Enabled mods in `mods/` with their hashes (disabled ones are not part of the game that is running).

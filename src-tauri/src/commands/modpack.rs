@@ -1178,18 +1178,7 @@ pub struct AdoptRequest {
 }
 
 fn sha1_of_file(path: &Path) -> Option<String> {
-    use sha1::{Digest, Sha1};
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha1::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = file.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Some(format!("{:x}", hasher.finalize()))
+    focusite_core::hash::sha1_file(path).ok().map(|(sha1, _)| sha1)
 }
 
 fn load_pending(inst_dir: &Path) -> Vec<PendingJob> {

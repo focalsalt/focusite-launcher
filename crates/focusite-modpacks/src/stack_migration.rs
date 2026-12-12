@@ -57,11 +57,7 @@ struct ModrinthVersion {
 
 /// SHA-1 of a file, read in chunks; `None` when the file cannot be read.
 fn sha1_of_file(path: &Path) -> Option<String> {
-    use sha1::{Digest, Sha1};
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha1::new();
-    std::io::copy(&mut file, &mut hasher).ok()?;
-    Some(format!("{:x}", hasher.finalize()))
+    focusite_core::hash::sha1_file(path).ok().map(|(sha1, _)| sha1)
 }
 
 /// Asks Modrinth about many file hashes at once. `endpoint` is `version_files` (the version each file is) or
