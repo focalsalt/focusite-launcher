@@ -9,21 +9,17 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
+use bytes::BytesMut;
 use sha1::{Digest, Sha1};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, Notify};
-use webrtc::api::setting_engine::SettingEngine;
-use webrtc::api::APIBuilder;
-use webrtc::ice::udp_network::{EphemeralUDP, UDPNetwork};
-use webrtc::data_channel::data_channel_message::DataChannelMessage;
-use webrtc::data_channel::RTCDataChannel;
-use webrtc::ice_transport::ice_server::RTCIceServer;
-use webrtc::peer_connection::configuration::RTCConfiguration;
-use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
-use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
-use webrtc::peer_connection::RTCPeerConnection;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCConfigurationBuilder,
+    RTCIceGatheringState, RTCIceServer, RTCPeerConnectionState, RTCSessionDescription,
+};
+use webrtc::runtime::default_runtime;
 
 use crate::webrtc::{
     decode_offline_signal, encode_offline_signal, DataChannelFrame, FrameType, SignalEnvelope,
@@ -59,7 +55,7 @@ struct Conn {
 }
 
 struct Shared {
-    dc: Mutex<Option<Arc<RTCDataChannel>>>,
+    dc: Mutex<Option<Arc<dyn DataChannel>>>,
     conns: Mutex<HashMap<u16, Conn>>,
     next_id: AtomicU16,
     /// Host only: the local game port that new tunnel connections are forwarded to.
@@ -74,6 +70,9 @@ struct Shared {
     sent: AtomicU64,
     received: AtomicU64,
     closed: AtomicBool,
+    /// "connected" is reported only once both are true: data sent before the channel opens is lost.
+    pc_up: AtomicBool,
+    dc_open: AtomicBool,
     epoch: Instant,
 }
 
@@ -92,6 +91,8 @@ impl Shared {
             sent: AtomicU64::new(0),
             received: AtomicU64::new(0),
             closed: AtomicBool::new(false),
+            pc_up: AtomicBool::new(false),
+            dc_open: AtomicBool::new(false),
             epoch: Instant::now(),
         })
     }
@@ -100,18 +101,24 @@ impl Shared {
         *self.status.lock().unwrap() = s.to_string();
     }
 
+    fn mark_ready(&self) {
+        if self.pc_up.load(Ordering::SeqCst) && self.dc_open.load(Ordering::SeqCst) {
+            self.set_status("connected");
+        }
+    }
+
     fn is_connected(&self) -> bool {
         *self.status.lock().unwrap() == "connected"
     }
 
-    fn channel(&self) -> Option<Arc<RTCDataChannel>> {
+    fn channel(&self) -> Option<Arc<dyn DataChannel>> {
         self.dc.lock().unwrap().clone()
     }
 
     async fn send(&self, frame: DataChannelFrame) {
         if let Some(dc) = self.channel() {
             let len = frame.payload.len() as u64;
-            if dc.send(&Bytes::from(frame.encode())).await.is_ok() && frame.frame_type == FrameType::Data {
+            if dc.send(BytesMut::from(&frame.encode()[..])).await.is_ok() && frame.frame_type == FrameType::Data {
                 self.sent.fetch_add(len, Ordering::Relaxed);
             }
         }
@@ -137,7 +144,7 @@ impl Shared {
     /// cannot pile up memory behind a slow network.
     async fn wait_for_send_room(&self) {
         let Some(dc) = self.channel() else { return };
-        while dc.buffered_amount().await > SEND_HIGH_WATER && !self.closed.load(Ordering::Relaxed) {
+        while dc.outstanding_bytes().await.unwrap_or(0) > SEND_HIGH_WATER && !self.closed.load(Ordering::Relaxed) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -346,36 +353,80 @@ async fn handle_message(shared: &Arc<Shared>, bytes: &[u8]) {
     }
 }
 
-/// Wires message handling and the latency ping onto a DataChannel.
-fn attach_channel(shared: &Arc<Shared>, dc: Arc<RTCDataChannel>) {
+/// Polls one DataChannel: handles messages and starts the latency ping once it opens.
+fn attach_channel(shared: &Arc<Shared>, dc: Arc<dyn DataChannel>) {
     *shared.dc.lock().unwrap() = Some(dc.clone());
-
-    let on_msg = shared.clone();
-    dc.on_message(Box::new(move |msg: DataChannelMessage| {
-        let shared = on_msg.clone();
-        Box::pin(async move { handle_message(&shared, &msg.data).await })
-    }));
-
-    let on_open = shared.clone();
-    dc.on_open(Box::new(move || {
-        let shared = on_open.clone();
-        Box::pin(async move {
-            tokio::spawn(async move {
-                let mut seq = 0u32;
-                while !shared.closed.load(Ordering::Relaxed) {
-                    let now = shared.epoch.elapsed().as_micros() as u64;
-                    shared
-                        .send(DataChannelFrame::new(0, FrameType::Ping, seq, now.to_be_bytes().to_vec()))
-                        .await;
-                    seq = seq.wrapping_add(1);
-                    tokio::time::sleep(PING_INTERVAL).await;
+    let shared = shared.clone();
+    // Must be its own task: the driver stalls if `poll()` is awaited inside an event callback.
+    tokio::spawn(async move {
+        while let Some(event) = dc.poll().await {
+            match event {
+                DataChannelEvent::OnOpen => {
+                    shared.dc_open.store(true, Ordering::SeqCst);
+                    shared.mark_ready();
+                    let shared = shared.clone();
+                    tokio::spawn(async move {
+                        let mut seq = 0u32;
+                        while !shared.closed.load(Ordering::Relaxed) {
+                            let now = shared.epoch.elapsed().as_micros() as u64;
+                            shared
+                                .send(DataChannelFrame::new(0, FrameType::Ping, seq, now.to_be_bytes().to_vec()))
+                                .await;
+                            seq = seq.wrapping_add(1);
+                            tokio::time::sleep(PING_INTERVAL).await;
+                        }
+                    });
                 }
-            });
-        })
-    }));
+                DataChannelEvent::OnMessage(msg) => handle_message(&shared, &msg.data).await,
+                DataChannelEvent::OnClose => break,
+                _ => {}
+            }
+        }
+    });
 }
 
-async fn new_peer(shared: &Arc<Shared>, stun: &StunTurnConfig) -> Result<Arc<RTCPeerConnection>, P2pError> {
+/// Feeds peer-connection events into the tunnel's shared state.
+struct Handler {
+    shared: Arc<Shared>,
+    gathered: mpsc::Sender<()>,
+}
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Handler {
+    async fn on_connection_state_change(&self, s: RTCPeerConnectionState) {
+        self.shared.pc_up.store(s == RTCPeerConnectionState::Connected, Ordering::SeqCst);
+        if s == RTCPeerConnectionState::Connected {
+            self.shared.mark_ready();
+            return;
+        }
+        self.shared.set_status(match s {
+            RTCPeerConnectionState::Disconnected => "disconnected",
+            RTCPeerConnectionState::Failed => "failed",
+            RTCPeerConnectionState::Closed => "closed",
+            _ => "connecting",
+        });
+    }
+
+    async fn on_ice_gathering_state_change(&self, s: RTCIceGatheringState) {
+        if s == RTCIceGatheringState::Complete {
+            let _ = self.gathered.try_send(());
+        }
+    }
+
+    async fn on_data_channel(&self, dc: Arc<dyn DataChannel>) {
+        attach_channel(&self.shared, dc);
+    }
+}
+
+/// Ports in `range` that can be bound right now. webrtc 0.21 has no port-range option, only exact
+/// addresses, so the range is enforced by probing.
+fn free_udp_ports(range: (u16, u16)) -> Vec<u16> {
+    (range.0..=range.1).filter(|p| std::net::UdpSocket::bind(("0.0.0.0", *p)).is_ok()).collect()
+}
+
+type Peer = (Arc<dyn PeerConnection>, mpsc::Receiver<()>);
+
+async fn new_peer(shared: &Arc<Shared>, stun: &StunTurnConfig) -> Result<Peer, P2pError> {
     let mut ice_servers = Vec::new();
     if !stun.stun_servers.is_empty() {
         ice_servers.push(RTCIceServer { urls: stun.stun_servers.clone(), ..Default::default() });
@@ -387,39 +438,35 @@ async fn new_peer(shared: &Arc<Shared>, stun: &StunTurnConfig) -> Result<Arc<RTC
             credential: turn.credential.clone().unwrap_or_default(),
         });
     }
-    let config = RTCConfiguration { ice_servers, ..Default::default() };
-    let mut engine = SettingEngine::default();
-    let udp = EphemeralUDP::new(UDP_PORT_RANGE.0, UDP_PORT_RANGE.1).map_err(|e| rtc_err("E_RTC_PORT_RANGE", e))?;
-    engine.set_udp_network(UDPNetwork::Ephemeral(udp));
-    let pc = Arc::new(
-        APIBuilder::new()
-            .with_setting_engine(engine)
+    let runtime = default_runtime().ok_or_else(|| rtc_err("E_RTC_CONNECTION_FAILED", "no runtime"))?;
+    // The probe-to-bind gap can lose a port to another process: try the next free one.
+    let mut last_err = "E_RTC_PORT_RANGE: no free UDP port".to_string();
+    for port in free_udp_ports(UDP_PORT_RANGE) {
+        let (gathered, gathered_rx) = mpsc::channel(1);
+        let built = PeerConnectionBuilder::new()
+            .with_configuration(RTCConfigurationBuilder::new().with_ice_servers(ice_servers.clone()).build())
+            .with_handler(Arc::new(Handler { shared: shared.clone(), gathered }))
+            .with_runtime(runtime.clone())
+            .with_udp_addrs(vec![format!("0.0.0.0:{port}")])
             .build()
-            .new_peer_connection(config)
-            .await
-            .map_err(|e| rtc_err("E_RTC_CONNECTION_FAILED", e))?,
-    );
-
-    let state = shared.clone();
-    pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
-        state.set_status(match s {
-            RTCPeerConnectionState::Connected => "connected",
-            RTCPeerConnectionState::Disconnected => "disconnected",
-            RTCPeerConnectionState::Failed => "failed",
-            RTCPeerConnectionState::Closed => "closed",
-            _ => "connecting",
-        });
-        Box::pin(async {})
-    }));
-    Ok(pc)
+            .await;
+        match built {
+            Ok(pc) => return Ok((Arc::new(pc), gathered_rx)),
+            Err(e) => last_err = format!("E_RTC_CONNECTION_FAILED: {e}"),
+        }
+    }
+    Err(P2pError::WebRtcError(last_err))
 }
 
 /// Waits for ICE gathering and returns the full local description (candidates included).
-async fn gathered_sdp(pc: &RTCPeerConnection, desc: RTCSessionDescription) -> Result<String, P2pError> {
-    let mut gather_done = pc.gathering_complete_promise().await;
+async fn gathered_sdp(
+    pc: &Arc<dyn PeerConnection>,
+    gathered: &mut mpsc::Receiver<()>,
+    desc: RTCSessionDescription,
+) -> Result<String, P2pError> {
     pc.set_local_description(desc).await.map_err(|e| rtc_err("E_RTC_LOCAL_DESCRIPTION_FAILED", e))?;
     // A timeout still leaves usable host/srflx candidates gathered so far.
-    let _ = tokio::time::timeout(SETUP_TIMEOUT, gather_done.recv()).await;
+    let _ = tokio::time::timeout(SETUP_TIMEOUT, gathered.recv()).await;
     pc.local_description()
         .await
         .map(|d| d.sdp)
@@ -436,7 +483,7 @@ pub struct TunnelStats {
 }
 
 pub struct Tunnel {
-    pc: Arc<RTCPeerConnection>,
+    pc: Arc<dyn PeerConnection>,
     shared: Arc<Shared>,
     accept_task: Option<tokio::task::JoinHandle<()>>,
     /// Guest only: the loopback port Minecraft connects to.
@@ -497,7 +544,7 @@ impl Tunnel {
         stun: &StunTurnConfig,
     ) -> Result<HostOffer, P2pError> {
         let shared = Shared::new(Some(game_port));
-        let pc = new_peer(&shared, stun).await?;
+        let (pc, mut gathered) = new_peer(&shared, stun).await?;
         let dc = pc
             .create_data_channel("focusite", None)
             .await
@@ -505,7 +552,7 @@ impl Tunnel {
         attach_channel(&shared, dc);
 
         let offer = pc.create_offer(None).await.map_err(|e| rtc_err("E_RTC_OFFER_FAILED", e))?;
-        let sdp = gathered_sdp(&pc, offer).await?;
+        let sdp = gathered_sdp(&pc, &mut gathered, offer).await?;
         let offer_code = encode_offline_signal(&SignalEnvelope {
             version: 1,
             sdp_type: "offer".into(),
@@ -542,16 +589,11 @@ impl Tunnel {
         let offer = RTCSessionDescription::offer(env.sdp).map_err(|e| rtc_err("E_RTC_OFFER_APPLY_FAILED", e))?;
 
         let shared = Shared::new(None);
-        let pc = new_peer(&shared, stun).await?;
-        let on_dc = shared.clone();
-        pc.on_data_channel(Box::new(move |dc| {
-            attach_channel(&on_dc, dc);
-            Box::pin(async {})
-        }));
+        let (pc, mut gathered) = new_peer(&shared, stun).await?;
 
         pc.set_remote_description(offer).await.map_err(|e| rtc_err("E_RTC_OFFER_APPLY_FAILED", e))?;
         let answer = pc.create_answer(None).await.map_err(|e| rtc_err("E_RTC_ANSWER_CREATE_FAILED", e))?;
-        let sdp = gathered_sdp(&pc, answer).await?;
+        let sdp = gathered_sdp(&pc, &mut gathered, answer).await?;
         let answer_code = encode_offline_signal(&SignalEnvelope {
             version: 1,
             sdp_type: "answer".into(),
@@ -696,6 +738,38 @@ mod tests {
         h.close().await;
     }
 
+    #[test]
+    fn test_free_udp_ports_skips_occupied_and_can_be_empty() {
+        let range = (47600, 47603);
+        let held: Vec<_> = (range.0..=range.1).map(|p| std::net::UdpSocket::bind(("0.0.0.0", p))).collect();
+        if held.iter().all(|r| r.is_ok()) {
+            assert!(free_udp_ports(range).is_empty(), "every port in the range is taken");
+        }
+        drop(held);
+        let first = std::net::UdpSocket::bind(("0.0.0.0", 47600));
+        if first.is_ok() {
+            assert!(!free_udp_ports(range).contains(&47600));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_tunnel_binds_only_inside_port_range() {
+        let (host, guest) = connected_pair().await;
+        let sdp = |code: &str| decode_offline_signal(code).unwrap().sdp;
+        for sdp in [sdp(&host.offer_code), sdp(&guest.answer_code)] {
+            let ports: Vec<u16> = sdp
+                .lines()
+                .filter(|l| l.starts_with("a=candidate:"))
+                .filter_map(|l| l.split_whitespace().nth(5)?.parse().ok())
+                .collect();
+            assert!(!ports.is_empty());
+            assert!(ports.iter().all(|p| (UDP_PORT_RANGE.0..=UDP_PORT_RANGE.1).contains(p)), "{ports:?}");
+        }
+        let (mut h, mut g) = (host.tunnel, guest.tunnel);
+        g.close().await;
+        h.close().await;
+    }
+
     #[tokio::test]
     async fn test_wrong_code_kind_is_rejected() {
         let no_stun = StunTurnConfig { stun_servers: Vec::new(), turn_servers: Vec::new() };
@@ -719,6 +793,44 @@ mod tests {
         }
         assert_eq!(guest.tunnel.stats().status, "connected");
         (host, guest)
+    }
+
+    /// A large file arrives intact and the sender's buffer stays near SEND_HIGH_WATER (back-pressure works).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_large_file_transfer_keeps_send_buffer_bounded() {
+        let dir = std::env::temp_dir().join(format!("focusite-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let data: Vec<u8> = (0..64 * 1024 * 1024usize).map(|i| (i * 7 % 253) as u8).collect();
+        let src = dir.join("big.bin");
+        std::fs::write(&src, &data).unwrap();
+        let sha = sha1_hex(Sha1::digest(&data));
+
+        let (host, guest) = connected_pair().await;
+        host.tunnel.serve_files(HashMap::from([(sha.clone(), src)]));
+
+        let peak = Arc::new(AtomicU64::new(0));
+        let sampler = {
+            let (shared, peak) = (host.tunnel.shared.clone(), peak.clone());
+            tokio::spawn(async move {
+                loop {
+                    if let Some(dc) = shared.channel() {
+                        peak.fetch_max(dc.outstanding_bytes().await.unwrap_or(0) as u64, Ordering::Relaxed);
+                    }
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+            })
+        };
+        let out = dir.join("out.bin");
+        guest.tunnel.fetch_file(&sha, data.len() as u64, &out).await.unwrap();
+        sampler.abort();
+        assert_eq!(std::fs::read(&out).unwrap().len(), data.len());
+        let peak = peak.load(Ordering::Relaxed) as usize;
+        assert!(peak < SEND_HIGH_WATER + 8 * CHUNK, "peak outstanding {peak}");
+
+        let (mut h, mut g) = (host.tunnel, guest.tunnel);
+        g.close().await;
+        h.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test(flavor = "multi_thread")]
