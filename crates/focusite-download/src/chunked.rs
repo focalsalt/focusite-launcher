@@ -73,6 +73,9 @@ pub async fn probe_range_support(
     }
 }
 
+/// Shortest time between two progress events of one download.
+const PROGRESS_INTERVAL_MS: u64 = 100;
+
 /// Downloads a file concurrently using HTTP Range chunks.
 /// If the server does not support partial content (returns 200 OK instead of 206),
 /// returns `DownloadError::RangeNotSupported` so the caller can fall back to single stream.
@@ -125,6 +128,8 @@ pub async fn download_file_chunked(
     }
 
     let shared_downloaded = Arc::new(AtomicU64::new(0));
+    // Milliseconds since the start at which progress was last reported: all chunks share one report budget.
+    let last_report_ms = Arc::new(AtomicU64::new(0));
     let start_time = Instant::now();
     let mut join_set = tokio::task::JoinSet::new();
 
@@ -133,6 +138,7 @@ pub async fn download_file_chunked(
         let url_c = url.to_string();
         let path_c = temp_dest.to_path_buf();
         let shared_dl = shared_downloaded.clone();
+        let last_report = last_report_ms.clone();
         let p_tx = progress_tx.cloned();
         let tid = task_id.to_string();
 
@@ -172,21 +178,22 @@ pub async fn download_file_chunked(
                 chunk_written += len;
                 let cur_total = shared_dl.fetch_add(len, Ordering::Relaxed) + len;
 
+                // About 10 events a second for the whole file, never waiting on a slow consumer.
                 if let Some(ref tx) = p_tx {
-                    let elapsed = start_time.elapsed().as_secs_f64();
-                    let speed = if elapsed > 0.0 {
-                        (cur_total as f64 / elapsed) as u64
-                    } else {
-                        0
-                    };
-                    let _ = tx
-                        .send(DownloadProgress {
+                    let now_ms = start_time.elapsed().as_millis() as u64;
+                    let last = last_report.load(Ordering::Relaxed);
+                    if now_ms >= last + PROGRESS_INTERVAL_MS
+                        && last_report.compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+                    {
+                        let elapsed = start_time.elapsed().as_secs_f64();
+                        let speed = if elapsed > 0.0 { (cur_total as f64 / elapsed) as u64 } else { 0 };
+                        let _ = tx.try_send(DownloadProgress {
                             task_id: tid.clone(),
                             downloaded_bytes: cur_total,
                             total_bytes: Some(total_size),
                             speed_bytes_per_sec: speed,
-                        })
-                        .await;
+                        });
+                    }
                 }
             }
 
@@ -216,6 +223,18 @@ pub async fn download_file_chunked(
                 return Err(DownloadError::Io(std::io::Error::other(e.to_string())));
             }
         }
+    }
+
+    // Last event, so consumers always see 100% despite the throttling.
+    if let Some(tx) = progress_tx {
+        let _ = tx
+            .send(DownloadProgress {
+                task_id: task_id.to_string(),
+                downloaded_bytes: shared_downloaded.load(Ordering::Relaxed),
+                total_bytes: Some(total_size),
+                speed_bytes_per_sec: 0,
+            })
+            .await;
     }
 
     // 4. Validate complete file SHA-1
@@ -495,5 +514,63 @@ mod tests {
 
         assert!(res.is_err(), "Overflow chunk must fail");
         let _ = tokio::fs::remove_file(temp_file).await;
+    }
+
+    #[tokio::test]
+    async fn progress_events_are_throttled_and_end_at_the_full_size() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const TOTAL: usize = 8 * 1024 * 1024;
+        let data: Arc<Vec<u8>> = Arc::new((0..TOTAL).map(|i| (i % 251) as u8).collect());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = data.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let data = served.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let Ok(n) = socket.read(&mut buf).await else { return };
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let Some(range) = req.split("bytes=").nth(1).and_then(|r| r.split("\r\n").next()) else { return };
+                    let (a, b) = range.split_once('-').unwrap();
+                    let (start, end): (usize, usize) = (a.trim().parse().unwrap(), b.trim().parse().unwrap());
+                    let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{TOTAL}\r\nContent-Length: {}\r\n\r\n", end - start + 1);
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    // Small writes: without throttling every one of them would become a progress event.
+                    for piece in data[start..=end].chunks(4096) {
+                        if socket.write_all(piece).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+
+        let (tx, mut rx) = mpsc::channel(100_000);
+        let dest = std::env::temp_dir().join(format!("fc_progress_{}", std::process::id()));
+        let mut hasher = Sha1::new();
+        hasher.update(&data[..]);
+        let sha = format!("{:x}", hasher.finalize());
+        let res = download_file_chunked(
+            &reqwest::Client::new(),
+            &format!("http://{addr}/f"),
+            &dest,
+            TOTAL as u64,
+            Duration::from_secs(10),
+            Some(&sha),
+            Some(&tx),
+            "t",
+        )
+        .await;
+        drop(tx);
+        assert!(res.is_ok(), "{res:?}");
+        let mut events = Vec::new();
+        while let Some(e) = rx.recv().await {
+            events.push(e.downloaded_bytes);
+        }
+        // 8 MiB in 4 KiB writes is some 2000 chunks; at about 10 events a second there can be only a handful.
+        assert!(events.len() <= 40, "{} progress events", events.len());
+        assert_eq!(events.last().copied(), Some(TOTAL as u64), "the last event is the full size");
+        let _ = std::fs::remove_file(&dest);
     }
 }

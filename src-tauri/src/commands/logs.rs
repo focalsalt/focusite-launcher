@@ -80,7 +80,7 @@ fn read_file(instance_dir: &Path, kind: &str, name: &str) -> Result<String, Stri
     if !path.is_file() {
         return Err("E_FILE_NOT_FOUND".into());
     }
-    let raw = fs::File::open(&path).map_err(super::ctx("E_FILE_OPEN_FAILED"))?;
+    let mut raw = fs::File::open(&path).map_err(super::ctx("E_FILE_OPEN_FAILED"))?;
     let mut bytes = Vec::new();
     // Cap the unpacked size too, so a hostile archive cannot fill memory.
     if name.to_lowercase().ends_with(".gz") {
@@ -89,7 +89,12 @@ fn read_file(instance_dir: &Path, kind: &str, name: &str) -> Result<String, Stri
             .read_to_end(&mut bytes)
             .map_err(super::ctx("E_FILE_DECOMPRESS_FAILED"))?;
     } else {
-        raw.take(64 * 1024 * 1024)
+        // A crash sits at the end of a long log: read the last MAX_READ_BYTES, not the first 64 MiB.
+        use std::io::{Seek, SeekFrom};
+        let len = raw.metadata().map_err(super::ctx("E_LOG_READ_FAILED"))?.len();
+        raw.seek(SeekFrom::Start(len.saturating_sub(MAX_READ_BYTES as u64)))
+            .map_err(super::ctx("E_LOG_READ_FAILED"))?;
+        raw.take(MAX_READ_BYTES as u64)
             .read_to_end(&mut bytes)
             .map_err(super::ctx("E_LOG_READ_FAILED"))?;
     }

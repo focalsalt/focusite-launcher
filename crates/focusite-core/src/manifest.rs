@@ -183,6 +183,10 @@ impl LibraryEntry {
         } else {
             "https://maven.fabricmc.net/"
         });
+        // The profile may come from a mirror or a cache: only known Maven hosts are used.
+        if !is_trusted_maven_repo(base) {
+            return None;
+        }
         Some(format!("{}/{}", base.trim_end_matches('/'), maven_to_path(&self.name)?))
     }
 
@@ -208,8 +212,36 @@ impl LibraryEntry {
     }
 }
 
+/// Maven repositories a loader profile may name (https only, exact host).
+const TRUSTED_MAVEN_HOSTS: &[&str] = &[
+    "maven.fabricmc.net",
+    "maven.quiltmc.org",
+    "repo1.maven.org",
+    "libraries.minecraft.net",
+    "maven.minecraftforge.net",
+    "maven.neoforged.net",
+    "bmclapi2.bangbang93.com",
+];
+
+fn is_trusted_maven_repo(base: &str) -> bool {
+    base.strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|authority| TRUSTED_MAVEN_HOSTS.contains(&authority))
+}
+
+/// A path segment that cannot leave its folder or name a special Windows file.
+fn is_safe_segment(s: &str) -> bool {
+    !s.is_empty() && s != ".." && s != "." && !s.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+}
+
 /// Converts a Maven coordinate (`group:artifact:version[:classifier][@ext]`) to a relative path.
+/// `None` when a part is empty or could point outside the libraries folder.
 pub fn maven_to_path(coordinate: &str) -> Option<String> {
+    let path = maven_to_path_unchecked(coordinate)?;
+    path.split('/').all(is_safe_segment).then_some(path)
+}
+
+fn maven_to_path_unchecked(coordinate: &str) -> Option<String> {
     let parts: Vec<&str> = coordinate.split(':').collect();
     if parts.len() < 3 {
         return None;
@@ -609,42 +641,63 @@ impl LoaderVersionInfo {
         Ok(results)
     }
 
-    /// Remote fetch entry point querying official endpoints with timeout.
+    /// Remote fetch entry point with timeout. With `mirror`, Fabric, Forge and NeoForge are read from
+    /// BMCLAPI first and fall back to the official servers; Quilt has no mirror.
     pub async fn fetch_remote_loaders(
         loader: LoaderKind,
         mc_version: &str,
+        mirror: bool,
     ) -> Result<Vec<Self>, CoreError> {
         let client = crate::http_client()?;
+        let get = |urls: Vec<String>| {
+            let client = client.clone();
+            async move { get_text_first(&client, &urls).await }
+        };
+        let with_mirror = |official: &str, mirrored: &str| {
+            let mut urls = Vec::new();
+            if mirror {
+                urls.push(mirrored.to_string());
+            }
+            urls.push(official.to_string());
+            urls
+        };
 
         match loader {
             LoaderKind::Fabric => {
-                let url = format!("https://meta.fabricmc.net/v2/versions/loader/{}", mc_version);
-                let resp = client.get(&url).send().await?.error_for_status()?;
-                let text = resp.text().await?;
-                Self::parse_fabric_json(&text)
+                let official = format!("https://meta.fabricmc.net/v2/versions/loader/{}", mc_version);
+                let mirrored = format!("https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/{}", mc_version);
+                Self::parse_fabric_json(&get(with_mirror(&official, &mirrored)).await?)
             }
             LoaderKind::Quilt => {
                 let url = format!("https://meta.quiltmc.org/v3/versions/loader/{}", mc_version);
-                let resp = client.get(&url).send().await?.error_for_status()?;
-                let text = resp.text().await?;
-                Self::parse_quilt_json(&text)
+                Self::parse_quilt_json(&get(vec![url]).await?)
             }
             LoaderKind::NeoForge => {
-                let url = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
-                let resp = client.get(url).send().await?.error_for_status()?;
-                let xml = resp.text().await?;
+                let xml = get(with_mirror(
+                    "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
+                    "https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/maven-metadata.xml",
+                ))
+                .await?;
                 Ok(Self::parse_neoforge_xml(&xml, mc_version))
             }
             LoaderKind::Forge => {
-                let promo_url = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
-                let promo_resp = client.get(promo_url).send().await?.error_for_status()?;
-                let promo_text = promo_resp.text().await?;
-
-                let maven_url = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml";
-                let maven_text = match client.get(maven_url).send().await {
-                    Ok(resp) => resp.text().await.ok(),
-                    Err(_) => None,
+                // The mirror's promotions file is stale, so the "recommended" marks always come from the
+                // official server; without it the list is still complete, just without marks.
+                let promo_url = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json".to_string();
+                let promo_text = match get(vec![promo_url]).await {
+                    Ok(t) => t,
+                    Err(e) if mirror => {
+                        tracing::warn!("Forge promotions unavailable ({e}); listing versions without recommended marks");
+                        String::new()
+                    }
+                    Err(e) => return Err(e),
                 };
+                let maven_text = get(with_mirror(
+                    "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+                    "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.xml",
+                ))
+                .await
+                .ok();
 
                 Self::parse_forge(&promo_text, maven_text.as_deref(), mc_version)
             }
@@ -652,9 +705,59 @@ impl LoaderVersionInfo {
     }
 }
 
+/// The body of the first URL that answers successfully; the last error when none does.
+async fn get_text_first(client: &reqwest::Client, urls: &[String]) -> Result<String, CoreError> {
+    let mut last = None;
+    for url in urls {
+        match client.get(url).send().await.and_then(|r| r.error_for_status()) {
+            Ok(resp) => match resp.text().await {
+                Ok(text) => return Ok(text),
+                Err(e) => last = Some(e),
+            },
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(CoreError::Network(last.expect("at least one URL")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers each connection with the next response of `responses`; returns the address.
+    async fn serve(responses: Vec<&'static str>) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for r in responses {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(r.as_bytes()).await;
+            }
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn loader_lists_fall_back_to_the_next_url() {
+        let client = reqwest::Client::new();
+        // Mirror first: it answers 503, so the second URL's body is used.
+        let bad = serve(vec!["HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"]).await;
+        let good = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"]).await;
+        let urls = vec![format!("http://{bad}/m"), format!("http://{good}/o")];
+        assert_eq!(get_text_first(&client, &urls).await.unwrap(), "ok");
+
+        // A mirror that is not listening at all falls back the same way.
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let good = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nyes"]).await;
+        let urls = vec![format!("http://{dead}/m"), format!("http://{good}/o")];
+        assert_eq!(get_text_first(&client, &urls).await.unwrap(), "yes");
+
+        // When every URL fails the error is returned.
+        assert!(get_text_first(&client, &[format!("http://{dead}/m")]).await.is_err());
+    }
 
     #[test]
     fn test_maven_library_download_url() {
@@ -666,9 +769,18 @@ mod tests {
         );
         // An explicit repository wins, with or without a trailing slash.
         assert_eq!(
-            lib(r#"{"name":"a.b:c:1","url":"https://repo.example/m"}"#).maven_download_url().as_deref(),
-            Some("https://repo.example/m/a/b/c/1/c-1.jar")
+            lib(r#"{"name":"a.b:c:1","url":"https://maven.quiltmc.org/repository/release"}"#).maven_download_url().as_deref(),
+            Some("https://maven.quiltmc.org/repository/release/a/b/c/1/c-1.jar")
         );
+        // Only known Maven hosts; a profile cannot send the launcher elsewhere.
+        assert!(lib(r#"{"name":"a.b:c:1","url":"https://repo.example/m"}"#).maven_download_url().is_none());
+        assert!(lib(r#"{"name":"a.b:c:1","url":"http://maven.fabricmc.net/"}"#).maven_download_url().is_none());
+        assert!(lib(r#"{"name":"a.b:c:1","url":"https://maven.fabricmc.net.evil.io/"}"#).maven_download_url().is_none());
+        // A coordinate that climbs out of the libraries folder has no URL and no path.
+        assert!(lib(r#"{"name":"a.b:../../../pwn:1.0"}"#).maven_download_url().is_none());
+        assert!(maven_to_path("a.b:../../../pwn:1.0").is_none());
+        assert!(maven_to_path("a..b:c:1").is_none());
+        assert!(maven_to_path("a.b:c:1:x/../y").is_none());
         // Mojang libraries carry a `downloads` block and are handled elsewhere.
         assert!(lib(r#"{"name":"a.b:c:1","downloads":{}}"#).maven_download_url().is_none());
     }

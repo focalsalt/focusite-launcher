@@ -464,6 +464,7 @@ fn import_into(
 ) -> Result<ModpackImportResult, String> {
     session.emit("read", "", 0, 0);
     let found = detect(source)?;
+    super::instance::check_version_fields(&found.version, &found.loader, found.loader_version.as_deref())?;
     let name = custom_name
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
@@ -643,6 +644,26 @@ mod tests {
         // A second import of the same name gets a new folder instead of overwriting.
         assert_eq!(import_into(&base, &src, None, &s).unwrap().instance_id, "Imported (2)");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_version_that_is_a_path_is_refused_before_anything_is_created() {
+        for bad in ["../../evil", "1.20/../x", "C:evil", "a\\b", "CON", "1.20."] {
+            let root = temp();
+            let src = root.join("src-inst");
+            std::fs::create_dir_all(src.join(".minecraft")).unwrap();
+            std::fs::write(src.join("instance.cfg"), "name=Bad\n").unwrap();
+            std::fs::write(
+                src.join("mmc-pack.json"),
+                format!(r#"{{"components":[{{"uid":"net.minecraft","version":{}}}]}}"#, serde_json::to_string(bad).unwrap()),
+            )
+            .unwrap();
+            let base = root.join("instances");
+            let res = import_into(&base, &src, None, &session());
+            assert_eq!(res.err().as_deref(), Some("E_VERSION_UNSAFE_CHAR"), "{bad}");
+            assert!(!base.join("Bad").exists(), "{bad}: no instance folder");
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     #[test]

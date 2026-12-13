@@ -196,6 +196,15 @@ fn count_mods(mods_dir: &Path) -> usize {
 }
 
 /// `new_disk_config` plus the user's global defaults; for every instance the launcher creates.
+/// The game version, loader and loader version become folder and file names (`versions/<version>`), and a
+/// shared world, a modpack or another launcher's folder can supply them: none may carry a path.
+pub fn check_version_fields(version: &str, loader: &str, loader_version: Option<&str>) -> Result<(), String> {
+    for field in [Some(version), Some(loader), loader_version].into_iter().flatten() {
+        focusite_core::instance_path::validate_path_segment(field).map_err(|_| "E_VERSION_UNSAFE_CHAR".to_string())?;
+    }
+    Ok(())
+}
+
 pub fn new_instance_config(
     id: &str,
     name: &str,
@@ -506,7 +515,9 @@ pub fn read_jar_mc_version(jar: &Path) -> Result<String, String> {
         .by_name("version.json")
         .map_err(|_| "E_JAR_NO_VERSION_JSON".to_string())?;
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut entry, &mut text).map_err(super::ctx("E_JAR_VERSION_JSON_UNREADABLE"))?;
+    // version.json is a few hundred bytes; the limit keeps a hostile jar from filling memory.
+    std::io::Read::read_to_string(&mut std::io::Read::take(&mut entry, 1024 * 1024), &mut text)
+        .map_err(super::ctx("E_JAR_VERSION_JSON_UNREADABLE"))?;
     let json: serde_json::Value =
         serde_json::from_str(&text).map_err(super::ctx("E_JAR_VERSION_JSON_INVALID"))?;
     let id = json
@@ -580,10 +591,7 @@ pub async fn create_instance(
     custom_jar_name: Option<String>,
     custom_jar_bytes: Option<Vec<u8>>,
 ) -> Result<InstanceSummaryDto, String> {
-    // These end up in file paths, and a shared world (another player) can supply them.
-    for field in [Some(version.as_str()), Some(loader.as_str()), loader_version.as_deref()].into_iter().flatten() {
-        focusite_core::instance_path::validate_path_segment(field).map_err(|_| "E_VERSION_UNSAFE_CHAR".to_string())?;
-    }
+    check_version_fields(&version, &loader, loader_version.as_deref())?;
     // A custom loader jar is checked before anything is written, so a bad jar leaves no folder behind.
     let custom_jar = if loader == "Custom" {
         match (custom_jar_name, custom_jar_bytes) {
@@ -1604,6 +1612,15 @@ mod duplicate_tests {
         assert_eq!(fs::read(dst.join("options.txt")).unwrap(), b"old");
         let _ = fs::remove_dir_all(&root);
     }
+    #[test]
+    fn version_fields_must_be_plain_names() {
+        assert!(check_version_fields("1.21.4", "Fabric", Some("0.16.9")).is_ok());
+        assert!(check_version_fields("24w14a", "Vanilla", None).is_ok());
+        for (v, l, lv) in [("../x", "Fabric", None), ("1.21.4", "a/b", None), ("1.21.4", "Forge", Some("..\\x")), ("", "Vanilla", None), ("NUL", "Vanilla", None)] {
+            assert_eq!(check_version_fields(v, l, lv), Err("E_VERSION_UNSAFE_CHAR".to_string()), "{v} {l} {lv:?}");
+        }
+    }
+
     #[test]
     fn new_instance_config_applies_the_defaults_it_is_given() {
         use super::super::settings::InstanceDefaults;

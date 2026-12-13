@@ -14,7 +14,7 @@ use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args};
 #[cfg(test)]
 use focusite_modpacks::mrpack::extract_overrides;
 use focusite_modpacks::mrpack::{archive_unpacked_size, extract_overrides_counted, open_zip};
-use focusite_modpacks::ModpackError;
+use focusite_modpacks::{ModpackError, ZipSource};
 
 use super::import_support::{ensure_free_space, JobSession, CANCELLED_MESSAGE, EXPORT_PROGRESS_EVENT};
 use super::instance::{
@@ -113,8 +113,8 @@ pub async fn reset_instance_background(instance_id: String) -> Result<InstanceSu
 }
 
 /// Takes a `background.*` image from the archive root (the Focusite export layout) into the instance.
-pub fn apply_pack_background(archive_bytes: &[u8], inst_dir: &Path, cfg: &mut InstanceDiskConfig) -> bool {
-    let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(archive_bytes)) else { return false };
+pub fn apply_pack_background<S: ZipSource>(archive_bytes: S, inst_dir: &Path, cfg: &mut InstanceDiskConfig) -> bool {
+    let Ok(mut zip) = open_zip(archive_bytes) else { return false };
     for ext in BACKGROUND_EXTS {
         let Ok(file) = zip.by_name(&format!("background.{ext}")) else { continue };
         let mut buf = Vec::new();
@@ -172,7 +172,7 @@ pub fn describe_settings(cfg: &InstanceDiskConfig) -> Vec<String> {
     out
 }
 
-fn read_zip_config(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Result<InstanceDiskConfig, String> {
+fn read_zip_config<R: std::io::Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Result<InstanceDiskConfig, String> {
     let file = zip.by_name(INSTANCE_CONFIG_FILE).map_err(|_| "E_EXPORT_NO_CONFIG".to_string())?;
     let mut text = String::new();
     file.take(16 * 1024 * 1024).read_to_string(&mut text).map_err(super::ctx("E_INSTANCE_CONFIG_UNREADABLE"))?;
@@ -189,11 +189,12 @@ fn read_zip_config(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Result<
     Ok(cfg)
 }
 
-pub fn inspect_focusite_zip(bytes: &[u8], custom_name: Option<String>) -> Result<PackInspection, String> {
+pub fn inspect_focusite_zip<S: ZipSource + Copy>(bytes: S, custom_name: Option<String>) -> Result<PackInspection, String> {
     let mut zip = open_zip(bytes).map_err(super::ctx("E_EXPORT_UNREADABLE"))?;
     let cfg = read_zip_config(&mut zip)?;
     let file_count = zip
         .file_names()
+        .flatten()
         .filter(|n| n.starts_with("minecraft/") && !n.ends_with('/'))
         .count();
     let mut imported = vec!["overrides".to_string()];
@@ -219,9 +220,9 @@ pub fn inspect_focusite_zip(bytes: &[u8], custom_name: Option<String>) -> Result
     })
 }
 
-pub async fn import_focusite_zip(
+pub async fn import_focusite_zip<S: ZipSource + Copy + Send + Sync>(
     session: &JobSession,
-    bytes: &[u8],
+    bytes: S,
     custom_name: Option<String>,
 ) -> Result<ModpackImportResult, String> {
     session.emit("read", "", 0, 0);

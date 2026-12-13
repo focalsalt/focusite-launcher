@@ -22,6 +22,19 @@ pub fn is_reserved_name(name: &str) -> bool {
     RESERVED.contains(&stem.as_str())
 }
 
+/// Whether one path component of an unpacked archive entry would misbehave on Windows: a forbidden character
+/// (`:` also opens an NTFS alternate data stream, `a.jar:hidden`), a trailing dot or space (silently dropped,
+/// so `trail.` becomes `trail`) or a device name such as `CON`. `.` and `..` are not judged here.
+pub fn is_unsafe_component(name: &str) -> bool {
+    if name == "." || name == ".." {
+        return false;
+    }
+    name.chars().any(|c| FORBIDDEN_CHARS.contains(&c) || c.is_control())
+        || name.ends_with('.')
+        || name.ends_with(' ')
+        || is_reserved_name(name)
+}
+
 /// Checks that an instance id is one safe folder name on every platform: no traversal, no forbidden
 /// character, no trailing dot or space, no reserved device name, not too long. Errors are frontend error codes.
 pub fn validate_instance_id(id: &str) -> Result<(), &'static str> {

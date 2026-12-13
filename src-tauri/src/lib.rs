@@ -367,6 +367,7 @@ pub fn run() {
             commands::world::rename_instance_world_cmd,
             commands::world::delete_instance_world_cmd,
             commands::world::backup_instance_world_cmd,
+            commands::world::world_backup_default_path,
             commands::world::list_world_datapacks_cmd,
             commands::world::delete_world_datapack_cmd,
             commands::world::open_world_datapacks_dir_cmd,

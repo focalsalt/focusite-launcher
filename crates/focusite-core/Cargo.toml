@@ -18,6 +18,7 @@ toml = "1"
 fastnbt.workspace = true
 flate2.workspace = true
 base64.workspace = true
+sha1.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

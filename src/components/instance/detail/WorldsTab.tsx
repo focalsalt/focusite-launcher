@@ -221,8 +221,12 @@ export const WorldsTab: React.FC<WorldsTabProps> = ({ instance, worlds, onLaunch
                                   variant="ghost"
                                   onClick={async () => {
                                     try {
+                                      // Starts outside the world's folder: a backup saved inside it is refused.
+                                      const defaultPath = await instanceService
+                                        .worldBackupDefaultPath(instance.id, world.name)
+                                        .catch(() => `${world.name}_backup.zip`);
                                       const selectedPath = await saveFileDialog({
-                                        defaultPath: `${world.name}_backup.zip`,
+                                        defaultPath,
                                         filters: [{ name: t.worlds.zipFilter, extensions: ["zip"] }],
                                       });
                                       if (selectedPath) {

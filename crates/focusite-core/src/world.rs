@@ -1,10 +1,9 @@
 //! Minecraft World/Save (level.dat) NBT Parser and Manager.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use base64::prelude::*;
-use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde::{Deserialize, Serialize};
@@ -84,9 +83,7 @@ struct LevelVersion {
 
 /// The file's bytes, gunzipped when they are gzip (Minecraft writes NBT files gzipped).
 fn read_nbt_bytes(path: &Path) -> Result<Vec<u8>, CoreError> {
-    let file_bytes = fs::read(path)?;
-    let mut buf = Vec::new();
-    Ok(if GzDecoder::new(&file_bytes[..]).read_to_end(&mut buf).is_ok() { buf } else { file_bytes })
+    Ok(crate::limits::read_nbt_file(path)?)
 }
 
 /// level.dat's `WorldGenSettings.seed`, else the pre-1.16 `RandomSeed`, else the separate settings file.
@@ -199,16 +196,7 @@ pub fn rename_world(instance_dir: &Path, folder_name: &str, new_name: &str) -> R
     let world_dir = resolve_world_dir(instance_dir, folder_name)?;
     let dat_path = world_dir.join("level.dat");
 
-    let file_bytes = fs::read(&dat_path)?;
-    let decompressed = {
-        let mut decoder = GzDecoder::new(&file_bytes[..]);
-        let mut buf = Vec::new();
-        if decoder.read_to_end(&mut buf).is_ok() {
-            buf
-        } else {
-            file_bytes
-        }
-    };
+    let decompressed = crate::limits::read_nbt_file(&dat_path)?;
 
     // Parse into generic fastnbt::Value
     let mut value: fastnbt::Value = fastnbt::from_bytes(&decompressed)
@@ -243,10 +231,33 @@ pub fn delete_world(instance_dir: &Path, folder_name: &str) -> Result<(), CoreEr
     Ok(())
 }
 
-/// Backs up a world folder into a ZIP archive.
+/// Whether `path` (a file that may not exist yet) lies inside the world folder. A backup saved there would be
+/// packed into every later backup, so each one would be bigger than the last.
+pub fn path_is_inside_world(instance_dir: &Path, folder_name: &str, path: &Path) -> Result<bool, CoreError> {
+    let world = resolve_world_dir(instance_dir, folder_name)?.canonicalize()?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.canonicalize()?,
+        _ => std::env::current_dir()?.canonicalize()?,
+    };
+    Ok(parent.starts_with(world))
+}
+
+/// Backs up a world folder into a ZIP archive. Callers keep the archive out of the world folder (see
+/// [`path_is_inside_world`]); should it be there anyway it is not packed into itself. Symlinks and junctions
+/// are not followed (a link back up the tree would never end, and one to another folder would pull in files
+/// that are not part of the world). A failed backup leaves no file.
 pub fn backup_world(instance_dir: &Path, folder_name: &str, output_zip: &Path) -> Result<(), CoreError> {
+    let result = backup_world_inner(instance_dir, folder_name, output_zip);
+    if result.is_err() {
+        let _ = fs::remove_file(output_zip);
+    }
+    result
+}
+
+fn backup_world_inner(instance_dir: &Path, folder_name: &str, output_zip: &Path) -> Result<(), CoreError> {
     let world_dir = resolve_world_dir(instance_dir, folder_name)?;
     let file = File::create(output_zip)?;
+    let output_canon = output_zip.canonicalize().ok();
     let mut zip = zip::ZipWriter::new(file);
 
     let options = zip::write::SimpleFileOptions::default()
@@ -257,17 +268,25 @@ pub fn backup_world(instance_dir: &Path, folder_name: &str, output_zip: &Path) -
         base_dir: &Path,
         current_dir: &Path,
         options: zip::write::SimpleFileOptions,
+        output_canon: Option<&Path>,
     ) -> Result<(), CoreError> {
         let entries = fs::read_dir(current_dir)?;
         for entry in entries.flatten() {
             let path = entry.path();
+            if crate::instance_path::is_link(&path) {
+                continue;
+            }
+            // The archive being written: compare the name first, so only a candidate costs a path lookup.
+            if output_canon.is_some_and(|o| o.file_name() == path.file_name() && path.canonicalize().ok().as_deref() == Some(o)) {
+                continue;
+            }
             let rel_path = path.strip_prefix(base_dir).unwrap_or(&path);
             let name = rel_path.to_string_lossy().replace('\\', "/");
 
             if path.is_dir() {
                 zip.add_directory(&name, options)
                     .map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
-                add_dir_to_zip(zip, base_dir, &path, options)?;
+                add_dir_to_zip(zip, base_dir, &path, options, output_canon)?;
             } else if path.is_file() {
                 zip.start_file(&name, options)
                     .map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
@@ -278,7 +297,7 @@ pub fn backup_world(instance_dir: &Path, folder_name: &str, output_zip: &Path) -
         Ok(())
     }
 
-    add_dir_to_zip(&mut zip, &world_dir, &world_dir, options)?;
+    add_dir_to_zip(&mut zip, &world_dir, &world_dir, options, output_canon.as_deref())?;
     zip.finish()
         .map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
 
@@ -540,6 +559,78 @@ mod tests {
         let not_found = resolve_world_dir(&temp, "NonExistentWorld");
         assert!(not_found.is_err());
 
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    fn zip_names(path: &Path) -> Vec<String> {
+        let mut z = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect()
+    }
+
+    fn world_fixture(name: &str) -> (PathBuf, PathBuf) {
+        let temp = std::env::temp_dir().join(format!("fc_backup_{}_{}", name, uuid::Uuid::new_v4()));
+        let world = temp.join("minecraft").join("saves").join("W");
+        fs::create_dir_all(world.join("region")).unwrap();
+        fs::write(world.join("level.dat"), b"x").unwrap();
+        fs::write(world.join("region").join("r.0.0.mca"), b"y").unwrap();
+        (temp, world)
+    }
+
+    #[test]
+    fn backup_written_inside_the_world_does_not_contain_itself() {
+        // Any name: the file being written is skipped by identity, not by sort order or extension.
+        for name in ["backup.zip", "zz.zip"] {
+            let (temp, world) = world_fixture("self");
+            let out = world.join(name);
+            backup_world(&temp, "W", &out).unwrap();
+            let names = zip_names(&out);
+            assert!(names.iter().any(|n| n == "level.dat"), "{names:?}");
+            assert!(!names.iter().any(|n| n.ends_with(".zip")), "{name} packed itself: {names:?}");
+            let _ = fs::remove_dir_all(&temp);
+        }
+        let (temp, _) = world_fixture("self");
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn a_path_inside_the_world_is_recognised() {
+        let (temp, world) = world_fixture("inside");
+        assert!(path_is_inside_world(&temp, "W", &world.join("b.zip")).unwrap());
+        assert!(path_is_inside_world(&temp, "W", &world.join("region").join("b.zip")).unwrap());
+        assert!(!path_is_inside_world(&temp, "W", &temp.join("b.zip")).unwrap());
+        // A sibling folder that only shares the name prefix is outside.
+        let sibling = world.parent().unwrap().join("W2");
+        fs::create_dir_all(&sibling).unwrap();
+        assert!(!path_is_inside_world(&temp, "W", &sibling.join("b.zip")).unwrap());
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn failed_backup_leaves_no_file() {
+        let (temp, _world) = world_fixture("fail");
+        let out = temp.join("out.zip");
+        assert!(backup_world(&temp, "Missing", &out).is_err());
+        assert!(!out.exists());
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn backup_does_not_follow_a_junction() {
+        let (temp, world) = world_fixture("junction");
+        let outside = temp.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), b"s").unwrap();
+        // A junction pointing back up the tree would make a copy loop; one to another folder pulls in foreign files.
+        for (link, target) in [("loop", &temp), ("other", &outside)] {
+            let out = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(world.join(link)).arg(target).output().unwrap();
+            assert!(out.status.success(), "mklink failed");
+        }
+        let out = temp.join("out.zip");
+        backup_world(&temp, "W", &out).unwrap();
+        let names = zip_names(&out);
+        assert!(names.iter().all(|n| !n.starts_with("loop") && !n.starts_with("other")), "{names:?}");
+        assert!(names.iter().any(|n| n == "region/r.0.0.mca"));
         let _ = fs::remove_dir_all(&temp);
     }
 }

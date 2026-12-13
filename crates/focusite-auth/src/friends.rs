@@ -136,6 +136,13 @@ pub async fn put_friend_action(
     parse_friends(&check(resp)?.bytes().await?)
 }
 
+/// Whether `id` has the shape of a challenge our Worker issues: 32 lower-case hex digits. For Mojang a
+/// `serverId` is the hash a game server computes at login, so a verifier that could hand out any string could
+/// make this client "join" a real server's hash; only the challenge shape is accepted.
+pub fn is_challenge_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Proves to the session server that this client holds the account (`serverId` comes from a verifier such as our Worker).
 pub async fn session_join(
     client: &reqwest::Client,
@@ -143,6 +150,9 @@ pub async fn session_join(
     profile_id: &str,
     server_id: &str,
 ) -> Result<(), FriendsError> {
+    if !is_challenge_id(server_id) {
+        return Err(FriendsError::Failed("The login challenge has an unexpected shape".into()));
+    }
     let resp = client
         .post("https://sessionserver.mojang.com/session/minecraft/join")
         .json(&serde_json::json!({
@@ -172,6 +182,15 @@ pub async fn post_presence(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_worker_challenge_shape_is_joined() {
+        assert!(super::is_challenge_id("0123456789abcdef0123456789abcdef"));
+        // A Minecraft server hash (signed hex, up to 40 digits), upper case, short, long and non-hex are all refused.
+        for bad in ["-7f3a1d5b6c8e9a0b1c2d3e4f5a6b7c8d9e0f1a2b", "0123456789ABCDEF0123456789ABCDEF", "abc", "", "0123456789abcdef0123456789abcdef0", "g123456789abcdef0123456789abcdef"] {
+            assert!(!super::is_challenge_id(bad), "{bad}");
+        }
+    }
+
     use super::*;
 
     #[test]

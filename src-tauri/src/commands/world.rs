@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use tauri::command;
 use focusite_core::world::{
-    backup_world, delete_world, delete_world_datapack, list_instance_worlds, list_world_datapacks,
+    backup_world, path_is_inside_world, delete_world, delete_world_datapack, list_instance_worlds, list_world_datapacks,
     rename_world, world_datapacks_dir, world_in_use, DatapackEntry, WorldSummary,
 };
 use super::instance::{instance_root, validate_safe_id};
@@ -48,6 +48,23 @@ fn delete_world_blocking(instance_id: String, folder_name: String) -> Result<(),
     delete_world(&instance_dir, &folder_name).map_err(super::ctx("E_WORLD_DELETE_FAILED"))
 }
 
+/// Where the save dialog for a world backup starts: a folder of the launcher (outside every world), with a name
+/// made from the world's and the time. The folder is created. A world cannot be backed up into its own folder
+/// (each backup would pack the older ones), so the dialog must not start there.
+#[command]
+pub async fn world_backup_default_path(instance_id: String, world_name: String) -> Result<String, String> {
+    super::blocking(move || world_backup_default_path_in(&super::get_app_data_dir(), &instance_id, &world_name)).await
+}
+
+fn world_backup_default_path_in(app_data: &std::path::Path, instance_id: &str, world_name: &str) -> Result<String, String> {
+    validate_safe_id(instance_id)?;
+    let dir = app_data.join("backups").join(instance_id);
+    std::fs::create_dir_all(&dir).map_err(super::ctx("E_BACKUP_NO_FOLDER"))?;
+    let name = focusite_core::instance::sanitize_folder_name(world_name);
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    Ok(dir.join(format!("{name}_backup_{stamp}.zip")).to_string_lossy().to_string())
+}
+
 #[command]
 pub async fn backup_instance_world_cmd(
     instance_id: String,
@@ -83,6 +100,10 @@ fn backup_world_blocking(instance_id: String, folder_name: String, target_zip_pa
     }
 
     let instance_dir = instance_root(&instance_id)?;
+    // A backup saved inside the world would be packed into every later backup.
+    if path_is_inside_world(&instance_dir, &folder_name, &output_zip).unwrap_or(false) {
+        return Err("E_BACKUP_INSIDE_WORLD".into());
+    }
     backup_world(&instance_dir, &folder_name, &output_zip).map_err(super::ctx("E_BACKUP_FAILED"))
 }
 
@@ -143,6 +164,20 @@ mod tests {
         assert!(list_worlds("../malicious".into()).is_err());
         assert!(rename_instance_world_cmd("../bad".into(), "world".into(), "new".into()).is_err());
         assert!(delete_world_blocking("bad/id".into(), "world".into()).is_err());
+    }
+
+    #[test]
+    fn default_backup_path_is_outside_the_instance_and_safe() {
+        let app = std::env::temp_dir().join(format!("fc_bkp_{}", uuid::Uuid::new_v4()));
+        let p = world_backup_default_path_in(&app, "inst1", "My: World/<1>").unwrap();
+        let p = std::path::PathBuf::from(p);
+        assert!(p.starts_with(app.join("backups").join("inst1")), "{p:?}");
+        assert!(p.parent().unwrap().is_dir(), "the folder is created");
+        let file = p.file_name().unwrap().to_string_lossy().to_string();
+        assert!(file.ends_with(".zip") && file.contains("_backup_"), "{file}");
+        assert!(!file.contains(['/', '\\', ':', '<', '>']), "{file}");
+        assert!(world_backup_default_path_in(&app, "../x", "W").is_err());
+        let _ = std::fs::remove_dir_all(app);
     }
 
     #[test]
