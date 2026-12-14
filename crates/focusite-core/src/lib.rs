@@ -17,6 +17,18 @@ pub mod slp;
 pub mod versioned_file;
 pub mod world;
 
+/// Focusite's storage directory (not created): %APPDATA%/focusite_launcher, else ~/.focusite_launcher.
+pub fn app_data_path() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        PathBuf::from(appdata).join("focusite_launcher")
+    } else if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        PathBuf::from(home).join(".focusite_launcher")
+    } else {
+        PathBuf::from(".").join(".focusite_launcher")
+    }
+}
+
 pub use args::{build_launch_arguments, LaunchContext, QuickPlayTarget};
 pub use server::{read_servers_dat, write_servers_dat, ServerEntry};
 pub use slp::{ping_minecraft_server, ServerPingResult};

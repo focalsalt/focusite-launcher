@@ -198,6 +198,20 @@ pub fn scan_registry_javas() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// Java executables to look for, most preferred first: javaw.exe avoids a console window on Windows.
+fn java_exe_names() -> &'static [&'static str] {
+    if cfg!(windows) { &["javaw.exe", "java.exe"] } else { &["java"] }
+}
+
+/// First Java executable inside `home/bin`. Mojang's macOS runtime nests its home in `jre.bundle/Contents/Home`.
+fn java_in_home(home: &Path) -> Option<PathBuf> {
+    let nested = home.join("jre.bundle").join("Contents").join("Home");
+    [home, nested.as_path()]
+        .iter()
+        .flat_map(|h| java_exe_names().iter().map(move |n| h.join("bin").join(n)))
+        .find(|p| p.is_file())
+}
+
 /// Comprehensive scan of system Javas: Registry, JAVA_HOME, PATH, common folders, and managed runtime directory.
 pub fn scan_system_javas() -> Vec<JavaInstallation> {
     let mut candidate_binaries: Vec<PathBuf> = Vec::new();
@@ -214,15 +228,13 @@ pub fn scan_system_javas() -> Vec<JavaInstallation> {
     // 3. System PATH environment variable
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let exe = dir.join("javaw.exe");
-            if exe.is_file() {
-                candidate_binaries.push(exe);
+            for name in java_exe_names() {
+                let exe = dir.join(name);
+                if exe.is_file() {
+                    candidate_binaries.push(exe);
+                }
             }
-            let exe = dir.join("java.exe");
-            if exe.is_file() {
-                candidate_binaries.push(exe);
-            }
-            let bin = dir.join("bin").join("javaw.exe");
+            let bin = dir.join("bin").join(java_exe_names()[0]);
             if bin.is_file() {
                 candidate_binaries.push(bin);
             }
@@ -251,29 +263,30 @@ pub fn scan_system_javas() -> Vec<JavaInstallation> {
         }
     }
 
-    // 5. Focusite managed runtime directory (%APPDATA%/focusite_launcher/runtime/)
-    if let Some(app_data) = std::env::var_os("APPDATA") {
-        let runtime_dir = PathBuf::from(app_data).join("focusite_launcher").join("runtime");
-        if runtime_dir.is_dir() {
-            if let Ok(entries) = std::fs::read_dir(&runtime_dir) {
+    // 4b. Common install locations on Linux (/usr/lib/jvm/<jdk>) and macOS (<jdk>/Contents/Home)
+    #[cfg(not(windows))]
+    {
+        let roots = ["/usr/lib/jvm", "/usr/lib64/jvm", "/Library/Java/JavaVirtualMachines"];
+        for root in roots {
+            if let Ok(entries) = std::fs::read_dir(root) {
                 for entry in entries.filter_map(|e| e.ok()) {
-                    candidate_homes.push(entry.path());
+                    let p = entry.path();
+                    candidate_homes.push(p.join("Contents").join("Home"));
+                    candidate_homes.push(p);
                 }
             }
         }
     }
 
-    // Convert candidate homes to candidate binaries (prefer javaw.exe on Windows, fallback to java.exe)
-    for home in candidate_homes {
-        let bin_dir = home.join("bin");
-        let javaw = bin_dir.join("javaw.exe");
-        let java = bin_dir.join("java.exe");
-        if javaw.is_file() {
-            candidate_binaries.push(javaw);
-        } else if java.is_file() {
-            candidate_binaries.push(java);
+    // 5. Focusite managed runtime directory (<app data>/runtime/)
+    if let Ok(entries) = std::fs::read_dir(crate::app_data_path().join("runtime")) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            candidate_homes.push(entry.path());
         }
     }
+
+    // Convert candidate homes to candidate binaries (prefer javaw.exe on Windows, fallback to java.exe)
+    candidate_binaries.extend(candidate_homes.iter().filter_map(|h| java_in_home(h)));
 
     // Inspect candidates and deduplicate
     let mut results: Vec<JavaInstallation> = Vec::new();
@@ -358,8 +371,8 @@ struct MojangDownloadItem {
     url: String,
 }
 
-/// File item to download for JRE provisioning: (relative_path, url, sha1, size_bytes)
-pub type JreDownloadItem = (String, String, Option<String>, u64);
+/// File item to download for JRE provisioning: (relative_path, url, sha1, size_bytes, executable)
+pub type JreDownloadItem = (String, String, Option<String>, u64, bool);
 
 /// Fetches the file download list for a specific Mojang JRE component.
 pub async fn fetch_mojang_runtime_download_list(
@@ -404,7 +417,7 @@ pub async fn fetch_mojang_runtime_download_list(
         if entry.entry_type == "file" {
             if let Some(downloads) = entry.downloads {
                 if let Some(raw) = downloads.raw {
-                    download_items.push((rel_path, raw.url, Some(raw.sha1), raw.size));
+                    download_items.push((rel_path, raw.url, Some(raw.sha1), raw.size, entry.executable.unwrap_or(false)));
                 }
             }
         }
@@ -424,9 +437,8 @@ pub fn resolve_or_locate_java(required_major: u32, custom_override: Option<&str>
         if p.is_file() {
             return Ok(p);
         }
-        let with_bin = p.join("bin").join("javaw.exe");
-        if with_bin.is_file() {
-            return Ok(with_bin);
+        if let Some(java) = java_in_home(&p) {
+            return Ok(java);
         }
     }
 
@@ -436,21 +448,9 @@ pub fn resolve_or_locate_java(required_major: u32, custom_override: Option<&str>
     }
 
     // 3. Check Focusite runtime directory
-    if let Some(app_data) = std::env::var_os("APPDATA") {
-        let component = get_mojang_component_name(required_major);
-        let runtime_path = PathBuf::from(app_data)
-            .join("focusite_launcher")
-            .join("runtime")
-            .join(component);
-
-        let javaw = runtime_path.join("bin").join("javaw.exe");
-        if javaw.is_file() {
-            return Ok(javaw);
-        }
-        let java = runtime_path.join("bin").join("java.exe");
-        if java.is_file() {
-            return Ok(java);
-        }
+    let runtime_path = crate::app_data_path().join("runtime").join(get_mojang_component_name(required_major));
+    if let Some(java) = java_in_home(&runtime_path) {
+        return Ok(java);
     }
 
     Err(CoreError::JavaNotFound(format!(
@@ -492,6 +492,29 @@ mod tests {
         assert_eq!(get_mojang_component_name(17), "java-runtime-gamma");
         assert_eq!(get_mojang_component_name(21), "java-runtime-delta");
         assert_eq!(get_mojang_component_name(25), "java-runtime-epsilon");
+    }
+
+    #[test]
+    fn java_in_home_finds_the_macos_bundle_layout() {
+        let home = std::env::temp_dir().join(format!("focusite_java_bundle_{}", std::process::id()));
+        let bin = home.join("jre.bundle").join("Contents").join("Home").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join(java_exe_names().last().unwrap());
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(java_in_home(&home), Some(exe));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn java_in_home_finds_the_platform_executable() {
+        let home = std::env::temp_dir().join(format!("focusite_java_{}", std::process::id()));
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert_eq!(java_in_home(&home), None);
+        let exe = bin.join(java_exe_names().last().unwrap());
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(java_in_home(&home), Some(exe));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
