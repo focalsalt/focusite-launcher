@@ -30,7 +30,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            gnome-keyring dbus-x11
 
       - uses: pnpm/action-setup@v4
         with:
@@ -52,7 +53,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
-      - run: cargo test --workspace
+      - name: cargo test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            # The keyring tests need a Secret Service; start an unlocked gnome-keyring on a private D-Bus session.
+            dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null && cargo test --workspace'
+          else
+            cargo test --workspace
+          fi
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Full native compile of the app (frontend + Rust); no installer, so no signing key is needed.
       - run: pnpm tauri build --no-bundle

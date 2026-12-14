@@ -61,16 +61,38 @@ trait Backend {
 
 struct OsBackend;
 
+/// The OS credential store; off Windows, a private local file takes over when the store is unusable
+/// (no Secret Service on a Linux desktop). Windows always has its own store, so it never falls back.
 impl Backend for OsBackend {
     fn read(&self, name: &str) -> Result<Option<String>, AuthError> {
-        CredentialStore::read_entry(name)
+        let os = CredentialStore::read_entry(name);
+        if cfg!(windows) || matches!(os, Ok(Some(_))) {
+            return os;
+        }
+        match crate::file_store::read(name) {
+            Ok(Some(v)) => Ok(Some(v)),
+            _ => os,
+        }
     }
     fn write(&self, name: &str, value: &str) -> Result<(), AuthError> {
-        CredentialStore::write_entry(name, value)
+        match CredentialStore::write_entry(name, value) {
+            Ok(()) => {
+                // A stale fallback copy must not outlive the value now in the OS store.
+                if !cfg!(windows) {
+                    let _ = crate::file_store::delete(name);
+                }
+                Ok(())
+            }
+            Err(e) if cfg!(windows) => Err(e),
+            Err(e) => crate::file_store::write(name, value).map_err(|_| e),
+        }
     }
     fn delete(&self, name: &str) {
         if let Ok(e) = CredentialStore::entry(name) {
             let _ = e.delete_credential();
+        }
+        if !cfg!(windows) {
+            let _ = crate::file_store::delete(name);
         }
     }
 }
@@ -216,12 +238,15 @@ impl CredentialStore {
     ///
     /// Returns `Ok(())` even if the entry did not exist.
     pub fn delete_token(account_id: &str) -> Result<(), AuthError> {
-        if let Ok(Some(main)) = Self::read_entry(account_id) {
+        if let Ok(Some(main)) = OsBackend.read(account_id) {
             Self::delete_chunks(account_id, &main);
         }
+        let file_removed = if cfg!(windows) { Err(()) } else { crate::file_store::delete(account_id).map_err(|_| ()) };
         let entry = Self::entry(account_id)?;
         match entry.delete_credential() {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+            // No usable OS store: the fallback file was the only copy, and it is gone.
+            Err(_) if file_removed.is_ok() => Ok(()),
             Err(e) => Err(AuthError::KeyringError(format!("Failed to delete keyring credential: {}", e))),
         }
     }
