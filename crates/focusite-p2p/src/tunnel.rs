@@ -264,7 +264,8 @@ async fn receive_file(
     if announced != size {
         return Err(bad("E_TRANSFER_SIZE_MISMATCH"));
     }
-    let mut out = tokio::fs::File::create(part).await?;
+    // Each write to a bare tokio File waits for the blocking pool; buffering them keeps the receive queue short.
+    let mut out = tokio::io::BufWriter::with_capacity(1024 * 1024, tokio::fs::File::create(part).await?);
     let (mut hasher, mut got, mut seq) = (Sha1::new(), 0u64, 1u32);
     while got < size {
         let f = next_frame(&mut rx).await.ok_or_else(|| bad("E_TRANSFER_INTERRUPTED"))?;
@@ -332,9 +333,15 @@ async fn handle_message(shared: &Arc<Shared>, bytes: &[u8]) {
         FrameType::FileData => {
             let id = frame.channel_id;
             let tx = shared.transfers.lock().unwrap().get(&id).cloned();
-            // A full queue means the disk cannot keep up: drop the transfer so the requester fails fast.
             if let Some(tx) = tx {
-                if tx.try_send(frame).is_err() {
+                let delivered = match tx.try_send(frame) {
+                    Ok(()) => true,
+                    // The disk is slower than the network for now (a slow CI disk, a busy machine): wait for it,
+                    // up to the stall limit, rather than failing a transfer that is still healthy.
+                    Err(mpsc::error::TrySendError::Full(frame)) => matches!(tokio::time::timeout(FILE_STALL_TIMEOUT, tx.send(frame)).await, Ok(Ok(()))),
+                    Err(mpsc::error::TrySendError::Closed(_)) => false,
+                };
+                if !delivered {
                     shared.transfers.lock().unwrap().remove(&id);
                 }
             }
