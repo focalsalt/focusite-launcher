@@ -76,25 +76,12 @@ fn write_at(path: &Path, name: &str, value: &str) -> Result<(), AuthError> {
     save(path, &map)
 }
 
-fn delete_at(path: &Path, name: &str) -> Result<(), AuthError> {
-    let _guard = lock(path)?;
-    let mut map = load(path)?;
-    if map.remove(name).is_some() {
-        save(path, &map)?;
-    }
-    Ok(())
-}
-
 pub(crate) fn read(name: &str) -> Result<Option<String>, AuthError> {
     read_at(&default_path()?, name)
 }
 
 pub(crate) fn write(name: &str, value: &str) -> Result<(), AuthError> {
     write_at(&default_path()?, name, value)
-}
-
-pub(crate) fn delete(name: &str) -> Result<(), AuthError> {
-    delete_at(&default_path()?, name)
 }
 
 #[cfg(test)]
@@ -106,16 +93,15 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_and_delete() {
+    fn roundtrip() {
         let p = temp_file();
         assert_eq!(read_at(&p, "a").unwrap(), None);
         write_at(&p, "a", "1").unwrap();
         write_at(&p, "b", "2").unwrap();
         assert_eq!(read_at(&p, "a").unwrap().as_deref(), Some("1"));
-        delete_at(&p, "a").unwrap();
-        assert_eq!(read_at(&p, "a").unwrap(), None);
+        write_at(&p, "a", "3").unwrap();
+        assert_eq!(read_at(&p, "a").unwrap().as_deref(), Some("3"));
         assert_eq!(read_at(&p, "b").unwrap().as_deref(), Some("2"));
-        delete_at(&p, "missing").unwrap();
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 
