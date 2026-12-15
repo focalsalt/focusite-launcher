@@ -11,6 +11,7 @@ import {
   friendsService,
 } from "@/services/friendsService";
 import { partyApi, partyService, type PartyInvite } from "@/services/partyService";
+import { withFirewallStep } from "@/services/firewallStep";
 import { initWorldSharing } from "@/services/worldShare";
 import type { UserAccount } from "@/types/navigation";
 import { FriendsDrawer } from "./FriendsDrawer";
@@ -160,7 +161,9 @@ export const FriendsPanel: React.FC<{ account: UserAccount | null; visible: bool
 
   const invite = useCallback(
     async (friend: Friend) => {
-      const ok = await partyService.invite({ id: friend.profileId.replaceAll("-", ""), name: friend.name });
+      const send = () => partyService.invite({ id: friend.profileId.replaceAll("-", ""), name: friend.name });
+      // Inviting from outside a party starts one, so it gets the same firewall step.
+      const ok = partyService.getSnapshot().status === "idle" ? await withFirewallStep(send) : await send();
       if (!ok) toast(t.party.inviteFailed, "error");
     },
     [t],

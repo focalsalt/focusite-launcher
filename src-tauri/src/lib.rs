@@ -344,6 +344,7 @@ pub fn run() {
             commands::p2p::p2p_serve_file,
             commands::p2p::p2p_fetch_file,
             commands::p2p::p2p_firewall_status,
+            commands::p2p::p2p_firewall_advice,
             commands::p2p::p2p_firewall_setup,
             commands::modpack::import_modpack,
             commands::modpack::import_modrinth_modpack,

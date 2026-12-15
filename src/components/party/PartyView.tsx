@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useI18n } from "@/i18n";
-import { partyService, useParty } from "@/services/partyService";
+import { useParty } from "@/services/partyService";
 import type { UserAccount } from "@/types/navigation";
 import { CampScene, CampMember, isCampReady, MAX_PARTY } from "./CampScene";
 import { useMcTime } from "./dayCycle";
@@ -32,12 +32,6 @@ export const PartyView: React.FC<PartyViewProps> = ({ account }) => {
   const [sceneReady, setSceneReady] = useState(isCampReady);
   const [progress, setProgress] = useState(0);
 
-  // Everyone has a party of their own: the Party ID is shown (and shared) from the start.
-  // A failed attempt moves the service to "offline", which retries on its own countdown (so no loop here).
-  useEffect(() => {
-    if (!accountId || party.status !== "idle" || !partyService.isConfigured) return;
-    void partyService.create();
-  }, [accountId, party.status]);
   const members = useMemo<CampMember[]>(() => {
     if (!account) return [];
     const self: CampMember = { id: account.id, name: account.username, skinUrl: account.skinUrl, capeUrl: account.capeUrl, slim: account.skinModel === "slim", isSelf: true };

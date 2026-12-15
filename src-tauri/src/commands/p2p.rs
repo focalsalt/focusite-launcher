@@ -7,6 +7,18 @@ use tauri::{AppHandle, Emitter};
 
 static P2P_REGISTRY: LazyLock<P2pSessionRegistry> = LazyLock::new(P2pSessionRegistry::new);
 
+/// The code for a failed connection step, naming the firewall advice that fits this OS. Windows keeps the
+/// plain code; its messages (and the port range in them) are in the locale files, which a test keeps in step.
+fn connect_code(plain: &'static str, linux: &'static str, macos: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        macos
+    } else if cfg!(target_os = "linux") {
+        linux
+    } else {
+        plain
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct P2pSessionDto {
@@ -76,7 +88,7 @@ pub async fn p2p_verify_handshake(session_id: String) -> Result<P2pHandshakeResu
     P2P_REGISTRY
         .verify_handshake(&session_id)
         .await
-        .map_err(super::ctx("E_PEER_HANDSHAKE_FAILED"))
+        .map_err(super::ctx(connect_code("E_PEER_HANDSHAKE_FAILED", "E_PEER_HANDSHAKE_FIREWALL_LINUX", "E_PEER_HANDSHAKE_FIREWALL_MACOS")))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,7 +136,7 @@ pub async fn p2p_join_with_offer(
     let (info, code) = P2P_REGISTRY
         .join_tunnel(&offer_code, local_port.unwrap_or(0), &ice_config(turn))
         .await
-        .map_err(super::ctx("E_PEER_JOIN_FAILED"))?;
+        .map_err(super::ctx(connect_code("E_PEER_JOIN_FAILED", "E_PEER_JOIN_FIREWALL_LINUX", "E_PEER_JOIN_FIREWALL_MACOS")))?;
     Ok(TunnelCodeDto { session: info.into(), code })
 }
 
@@ -181,6 +193,7 @@ pub fn lan_world_watch_stop() {
     }
 }
 
+#[cfg(windows)]
 const FIREWALL_RULE: &str = "Focusite Launcher P2P";
 
 /// Runs a hidden console command and returns (success, stdout).
@@ -208,7 +221,27 @@ pub async fn p2p_firewall_status() -> Result<bool, String> {
         Ok(matches!(result, Ok((true, out)) if out.to_lowercase().contains(&exe)))
     }
     #[cfg(not(windows))]
-    Ok(true)
+    {
+        Ok(true)
+    }
+}
+
+/// What the user should do about the firewall before a party: "windows" (the rule is missing and can be added),
+/// "linux" (allow the tunnel ports by hand), or "none". macOS has no step: the system asks for itself.
+#[tauri::command]
+pub async fn p2p_firewall_advice() -> Result<&'static str, String> {
+    #[cfg(windows)]
+    {
+        Ok(if p2p_firewall_status().await? { "none" } else { "windows" })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Ok("linux")
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Ok("none")
+    }
 }
 
 /// Adds the inbound allow rule for this executable. Windows shows one UAC prompt; declining returns an error.
@@ -238,5 +271,38 @@ pub async fn p2p_firewall_setup() -> Result<(), String> {
         }
     }
     #[cfg(not(windows))]
-    Ok(())
+    {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The Linux advice in the locale files names the ports the tunnel binds; it must follow `UDP_PORT_RANGE`.
+    #[test]
+    fn firewall_advice_names_the_tunnel_port_range() {
+        let (from, to) = focusite_p2p::UDP_PORT_RANGE;
+        let (dash, colon) = (format!("{from}-{to}"), format!("{from}:{to}"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("src").join("i18n").join("locales");
+        for file in ["zh-TW.ts", "en-US.ts"] {
+            let text = std::fs::read_to_string(dir.join(file)).unwrap();
+            // (key, the text also gives the ufw form)
+            for (code, ufw) in [
+                ("E_PEER_JOIN_FIREWALL_LINUX", true),
+                ("E_PEER_HANDSHAKE_FIREWALL_LINUX", true),
+                ("firewallLinuxBody", true),
+                ("firewallWindowsBody", false),
+            ] {
+                let line = text.lines().find(|l| l.trim_start().starts_with(code)).unwrap_or_else(|| panic!("{file}: {code} missing"));
+                assert!(line.contains(&dash), "{file}: {code} must name {dash}");
+                assert!(!ufw || line.contains(&colon), "{file}: {code} must also name {colon} (ufw)");
+            }
+        }
+    }
+
+    #[test]
+    fn connect_code_picks_the_code_for_this_os() {
+        let code = super::connect_code("plain", "linux", "macos");
+        assert_eq!(code, if cfg!(target_os = "macos") { "macos" } else if cfg!(target_os = "linux") { "linux" } else { "plain" });
+    }
 }

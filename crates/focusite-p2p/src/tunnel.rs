@@ -821,8 +821,13 @@ mod tests {
             })
         };
         let out = dir.join("out.bin");
-        guest.tunnel.fetch_file(&sha, data.len() as u64, &out).await.unwrap();
+        let fetched = guest.tunnel.fetch_file(&sha, data.len() as u64, &out).await;
         sampler.abort();
+        // The CI log is the only place this has failed (macOS), so say what state the connection was in.
+        if let Err(e) = &fetched {
+            eprintln!("fetch failed: {e}; host {:?}, guest {:?}", host.tunnel.stats(), guest.tunnel.stats());
+        }
+        fetched.unwrap();
         assert_eq!(std::fs::read(&out).unwrap().len(), data.len());
         let peak = peak.load(Ordering::Relaxed) as usize;
         assert!(peak < SEND_HIGH_WATER + 8 * CHUNK, "peak outstanding {peak}");

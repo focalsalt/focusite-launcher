@@ -8,6 +8,7 @@ import { toast } from "@/lib/toast";
 import { MC_FONT_FAMILY } from "./CampScene";
 import { useI18n } from "@/i18n";
 import { type ChatLine, isPartyId, partyService, useParty } from "@/services/partyService";
+import { withFirewallStep } from "@/services/firewallStep";
 import { getAutoShare, setAutoShare } from "@/services/worldShare";
 import { cn } from "@/lib/utils";
 
@@ -17,11 +18,42 @@ const HUD_FONT = { fontFamily: MC_FONT_FAMILY, textShadow: "2px 2px 0 #3f3f3f" }
 const CARD = "pointer-events-auto rounded-xl border border-white/10 bg-slate-950/90 text-slate-100 shadow-lg backdrop-blur-md";
 const ICON_BUTTON = "flex h-6 w-6 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40";
 
-/** The team ID with a copy button; shown only while connected. */
+/** Where the Party ID shows once connected: until then, a way to start a party or join one by its ID. */
+const PartyEntry: React.FC<{ busy: boolean }> = ({ busy }) => {
+  const { t } = useI18n();
+  const [id, setId] = useState("");
+  const join = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isPartyId(id)) void withFirewallStep(() => partyService.join(id));
+  };
+  return (
+    <div className={cn(CARD, "w-60 space-y-2 p-3")}>
+      <Button type="button" size="sm" disabled={busy} onClick={() => void withFirewallStep(() => partyService.create())} className="h-8 w-full">
+        {t.party.createParty}
+      </Button>
+      <form onSubmit={join} className="flex gap-1.5">
+        <Input
+          value={id}
+          onChange={(e) => setId(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 6))}
+          placeholder={t.party.joinPlaceholder}
+          disabled={busy}
+          className="h-8 border-white/10 bg-black/30 text-xs uppercase"
+        />
+        <Button type="submit" size="sm" disabled={!isPartyId(id) || busy} className="h-8">
+          {t.party.joinParty}
+        </Button>
+      </form>
+      <p className="text-xs text-slate-400">{t.party.noParty}</p>
+    </div>
+  );
+};
+
+/** The team ID with a copy button while connected; before that, the create/join box. */
 export const PartyIdBadge: React.FC = () => {
   const { t } = useI18n();
   const party = useParty();
-  if (party.status !== "connected" || !party.partyId) return null;
+  if (party.status === "offline") return null;
+  if (party.status !== "connected" || !party.partyId) return <PartyEntry busy={party.status === "connecting"} />;
   const id = party.partyId;
   const copy = () => void navigator.clipboard.writeText(id).then(() => toast(id, "success", 1500));
   return (
@@ -44,38 +76,14 @@ const SettingRow: React.FC<{ label: string; children: React.ReactNode }> = ({ la
   </div>
 );
 
-/** Team settings only: joining by ID, world sharing and leaving; or the box to join a team by ID when there is none. */
+/** Team settings: joining by ID, world sharing and leaving. Only while in a team; the create/join box is the badge. */
 export const PartyPanel: React.FC = () => {
   const { t } = useI18n();
   const party = useParty();
-  const [id, setId] = useState("");
   const [autoShare, setAuto] = useState(getAutoShare);
   const isHost = party.self !== null && party.self === party.host;
 
-  if (party.status !== "connected") {
-    const join = (e: React.FormEvent) => {
-      e.preventDefault();
-      if (isPartyId(id)) void partyService.join(id);
-    };
-    return (
-      <div className={cn(CARD, "w-60 space-y-2 p-3")}>
-        <h3 className="text-sm font-semibold">{t.party.settingsTitle}</h3>
-        <p className="text-xs text-slate-400">{t.party.noParty}</p>
-        <form onSubmit={join} className="flex gap-1.5">
-          <Input
-            value={id}
-            onChange={(e) => setId(e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 6))}
-            placeholder={t.party.joinPlaceholder}
-            disabled={party.status === "connecting"}
-            className="h-8 border-white/10 bg-black/30 text-xs uppercase"
-          />
-          <Button type="submit" size="sm" disabled={!isPartyId(id) || party.status === "connecting"} className="h-8">
-            {t.party.joinParty}
-          </Button>
-        </form>
-      </div>
-    );
-  }
+  if (party.status !== "connected") return null;
 
   return (
     <div className={cn(CARD, "w-60 space-y-2.5 p-3")}>
@@ -85,10 +93,7 @@ export const PartyPanel: React.FC = () => {
           <Tip label={t.party.leaveParty}>
             <button
               type="button"
-              onClick={() => {
-                partyService.leave();
-                void partyService.create();
-              }}
+              onClick={() => partyService.leave()}
               aria-label={t.party.leaveParty}
               className={ICON_BUTTON}
             >
@@ -178,7 +183,7 @@ export const PartyChat: React.FC = () => {
                   className="text-success-300 hover:underline"
                   onClick={() => {
                     partyService.dismissInvite(line.id);
-                    void partyService.join(line.invite.party);
+                    void withFirewallStep(() => partyService.join(line.invite.party));
                   }}
                 >
                   [{t.party.acceptInvite}]
