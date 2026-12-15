@@ -43,3 +43,6 @@ focusite-download = { path = "../crates/focusite-download" }
 focusite-diagnostic = { path = "../crates/focusite-diagnostic" }
 focusite-p2p = { path = "../crates/focusite-p2p" }
 focusite-modpacks = { path = "../crates/focusite-modpacks" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

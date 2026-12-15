@@ -617,14 +617,26 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn backup_does_not_follow_a_junction() {
-        let (temp, world) = world_fixture("junction");
+        backup_skips_links("junction", |link, target| {
+            let out = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output().unwrap();
+            assert!(out.status.success(), "mklink failed");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_does_not_follow_a_symlink() {
+        backup_skips_links("symlink", |link, target| std::os::unix::fs::symlink(target, link).unwrap());
+    }
+
+    fn backup_skips_links(name: &str, make_link: fn(&Path, &Path)) {
+        let (temp, world) = world_fixture(name);
         let outside = temp.join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret.txt"), b"s").unwrap();
-        // A junction pointing back up the tree would make a copy loop; one to another folder pulls in foreign files.
+        // A link pointing back up the tree would make a copy loop; one to another folder pulls in foreign files.
         for (link, target) in [("loop", &temp), ("other", &outside)] {
-            let out = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(world.join(link)).arg(target).output().unwrap();
-            assert!(out.status.success(), "mklink failed");
+            make_link(&world.join(link), target);
         }
         let out = temp.join("out.zip");
         backup_world(&temp, "W", &out).unwrap();

@@ -23,6 +23,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45 # a hung test must fail the run, not hold it for hours
     steps:
       - uses: actions/checkout@v7
 
@@ -62,6 +63,12 @@ jobs:
           else
             cargo test --workspace
           fi
+      # Experiment, remove once answered: macOS hung when a second test binary read the keychain item the first one made.
+      - name: keychain read from a second test binary
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: cargo test -p focusite-launcher --lib -- --ignored keychain_master_key
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Full native compile of the app (frontend + Rust); no installer, so no signing key is needed.
       - run: pnpm tauri build --no-bundle

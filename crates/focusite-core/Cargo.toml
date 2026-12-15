@@ -19,6 +19,7 @@ fastnbt.workspace = true
 flate2.workspace = true
 base64.workspace = true
 sha1.workspace = true
+dirs = "7"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

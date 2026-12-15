@@ -150,6 +150,22 @@ fn reject_unsafe_instances_dir(path: &std::path::Path) -> Result<(), String> {
             }
         }
     }
+    // Case-insensitive on purpose: the default macOS volume does not tell /System from /system.
+    // /var, /private and /opt stay allowed: macOS temp folders live under them and users keep data there.
+    #[cfg(unix)]
+    {
+        const SYSTEM_DIRS: [&str; 14] = [
+            "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/sbin", "/sys", "/usr",
+            "/system", "/library", "/applications",
+        ];
+        let p = path.to_string_lossy().to_lowercase();
+        let p = p.trim_end_matches('/');
+        // /usr/local is where administrators put their own files, so a folder inside it is a fair choice.
+        let in_usr_local = p.starts_with("/usr/local/");
+        if !in_usr_local && SYSTEM_DIRS.iter().any(|d| p == *d || p.starts_with(&format!("{d}/"))) {
+            return Err("E_FOLDER_SYSTEM".into());
+        }
+    }
     for var in ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
         if let Ok(sys) = std::env::var(var) {
             let sys = lower(std::path::Path::new(&sys));
@@ -346,7 +362,7 @@ fn update_settings_blocking(
         let old_path = super::instance::get_instances_dir();
         let new_path = new_dir
             .clone()
-            .unwrap_or_else(|| super::get_app_data_dir().join("instances"));
+            .unwrap_or_else(focusite_core::default_instances_path);
         move_instances(&old_path, &new_path)?;
         current.instances_dir = new_dir.as_ref().map(|p| p.to_string_lossy().to_string());
         if let Err(e) = save_settings_to_disk(&current) {
@@ -454,14 +470,33 @@ mod tests {
 
     #[test]
     fn test_unsafe_instances_dirs_are_rejected() {
-        assert!(validate_instances_dir("C:\\").is_err());
-        assert!(validate_instances_dir("D:\\").is_err());
-        if let Ok(win) = std::env::var("WINDIR") {
-            assert!(validate_instances_dir(&win).is_err());
-            assert!(validate_instances_dir(&format!("{win}\\Temp\\x")).is_err());
+        #[cfg(windows)]
+        {
+            assert!(validate_instances_dir("C:\\").is_err());
+            assert!(validate_instances_dir("D:\\").is_err());
+            if let Ok(win) = std::env::var("WINDIR") {
+                assert!(validate_instances_dir(&win).is_err());
+                assert!(validate_instances_dir(&format!("{win}\\Temp\\x")).is_err());
+            }
         }
-        if let Ok(home) = std::env::var("USERPROFILE") {
-            assert!(validate_instances_dir(&home).is_err());
+        #[cfg(unix)]
+        {
+            assert!(validate_instances_dir("/").is_err());
+            assert!(validate_instances_dir("/etc").is_err());
+            for system in ["/usr/bin", "/usr/local", "/System/Library/x", "/sYsTeM/x", "/etc/focusite/"] {
+                assert_eq!(validate_instances_dir(system), Err("E_FOLDER_SYSTEM".to_string()), "{system}");
+            }
+            // /usr/local itself is refused, a folder inside it is not (checked without creating it).
+            assert!(reject_unsafe_instances_dir(std::path::Path::new("/usr/local/games")).is_ok());
+            // Not system folders: temp (under /var on macOS) and a look-alike prefix.
+            assert!(validate_instances_dir(std::env::temp_dir().join("fc_ok_dir").to_str().unwrap()).is_ok());
+            assert!(!matches!(reject_unsafe_instances_dir(std::path::Path::new("/usrx/data")), Err(e) if e == "E_FOLDER_SYSTEM"));
+        }
+        // The profile folder is HOME off Windows.
+        for var in ["USERPROFILE", "HOME"] {
+            if let Ok(home) = std::env::var(var) {
+                assert!(validate_instances_dir(&home).is_err(), "{var}");
+            }
         }
     }
 

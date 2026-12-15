@@ -142,7 +142,7 @@ pub fn cancel_job(job_id: String) {
 }
 
 /// Free bytes on the drive that holds `path`; `None` when it cannot be determined.
-// shortcut: only implemented on Windows (the launcher's target), elsewhere the check is skipped.
+#[cfg_attr(unix, allow(clippy::unnecessary_cast))] // statvfs field widths differ per platform
 pub fn available_space(path: &Path) -> Option<u64> {
     #[cfg(windows)]
     {
@@ -161,10 +161,21 @@ pub fn available_space(path: &Path) -> Option<u64> {
         let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, std::ptr::null_mut(), std::ptr::null_mut()) };
         (ok != 0).then_some(avail)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        let _ = path;
-        None
+        use std::os::unix::ffi::OsStrExt;
+        let mut probe = path;
+        while !probe.exists() {
+            probe = probe.parent()?;
+        }
+        let dir = std::ffi::CString::new(probe.as_os_str().as_bytes()).ok()?;
+        // SAFETY: `dir` is NUL-terminated; `stat` is plain data that statvfs fills in on success.
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(dir.as_ptr(), &mut stat) } != 0 {
+            return None;
+        }
+        // f_bavail counts blocks an unprivileged user can still use, in units of f_frsize.
+        Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
     }
 }
 
@@ -229,9 +240,10 @@ mod tests {
 
     #[test]
     fn free_space_is_reported_for_existing_drive() {
-        if cfg!(windows) {
-            assert!(available_space(&std::env::temp_dir()).is_some());
-            assert!(ensure_free_space(&std::env::temp_dir(), u64::MAX / 2).is_err());
-        }
+        assert!(available_space(&std::env::temp_dir()).is_some());
+        // A folder that does not exist yet is measured through its nearest existing parent.
+        assert!(available_space(&std::env::temp_dir().join("fc_not_yet").join("deeper")).is_some());
+        assert!(ensure_free_space(&std::env::temp_dir(), u64::MAX / 2).is_err());
+        assert!(ensure_free_space(&std::env::temp_dir(), 0).is_ok());
     }
 }

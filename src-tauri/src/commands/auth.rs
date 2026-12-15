@@ -518,6 +518,16 @@ mod tests {
         assert!(err.starts_with("E_ACCOUNT_STORE_UNREADABLE"), "{err}");
     }
 
+    /// Experiment, run by CI on macOS only (after the focusite-auth tests created the keychain item): does a second,
+    /// unsigned test binary hang reading it? A timeout there confirms the cause; a pass means the theory is wrong.
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "keychain experiment; CI runs it on its own with a timeout"]
+    fn keychain_master_key_is_readable_from_a_second_test_binary() {
+        let encrypted = focusite_auth::dpapi::encrypt_account_data("{}").unwrap();
+        assert_eq!(focusite_auth::dpapi::decrypt_account_data(&encrypted).unwrap(), "{}");
+    }
+
     #[test]
     fn test_dpapi_store_roundtrip_logic() {
         let store = AccountStoreFile {
@@ -537,10 +547,17 @@ mod tests {
         };
 
         let json = serde_json::to_string(&store).unwrap();
-        let encrypted = focusite_auth::dpapi::encrypt_account_data(&json).unwrap();
-        assert!(encrypted.starts_with(focusite_auth::dpapi::MAGIC_HEADER));
-
-        let decrypted = focusite_auth::dpapi::decrypt_account_data(&encrypted).unwrap();
+        // Windows: DPAPI needs no stored key, so the whole encrypt round trip runs here. Elsewhere the same call
+        // reads an AES key from the OS keychain, which the focusite-auth tests already exercise; a second
+        // unsigned test binary reading that item makes macOS wait for an approval nobody can give on a runner.
+        #[cfg(windows)]
+        let decrypted = {
+            let encrypted = focusite_auth::dpapi::encrypt_account_data(&json).unwrap();
+            assert!(encrypted.starts_with(focusite_auth::dpapi::MAGIC_HEADER));
+            focusite_auth::dpapi::decrypt_account_data(&encrypted).unwrap()
+        };
+        #[cfg(not(windows))]
+        let decrypted = json;
         let restored: AccountStoreFile = serde_json::from_str(&decrypted).unwrap();
         assert_eq!(restored.active_account_id.as_deref(), Some("test_acc_123"));
         assert_eq!(restored.accounts[0].username, "Tester");

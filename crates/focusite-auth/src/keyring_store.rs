@@ -7,7 +7,7 @@
 use crate::AuthError;
 use keyring::Entry;
 
-pub const SERVICE_NAME: &str = "com.focusite.launcher";
+pub const SERVICE_NAME: &str = "net.focalsalt.FocusiteLauncher";
 
 /// Max characters per keyring entry (Windows allows 2560); kept well below it.
 const CHUNK_SIZE: usize = 1000;

@@ -17,15 +17,50 @@ pub mod slp;
 pub mod versioned_file;
 pub mod world;
 
-/// Focusite's storage directory (not created): %APPDATA%/focusite_launcher, else ~/.focusite_launcher.
+/// A file next to the exe that makes the launcher keep everything in the exe's folder.
+const PORTABLE_MARKER: &str = "portable.flag";
+
+/// The exe's folder when it holds the portable marker.
+fn portable_root_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER).is_file().then(|| dir.to_path_buf())
+}
+
+fn portable_root() -> Option<std::path::PathBuf> {
+    portable_root_of(&std::env::current_exe().ok()?)
+}
+
+/// Focusite's storage directory (not created). Portable build: the exe's folder. Otherwise the
+/// platform's data folder: %APPDATA%/focusite_launcher, ~/Library/Application Support/net.focalsalt.FocusiteLauncher,
+/// or $XDG_DATA_HOME (default ~/.local/share)/focusite-launcher.
 pub fn app_data_path() -> std::path::PathBuf {
-    use std::path::PathBuf;
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        PathBuf::from(appdata).join("focusite_launcher")
-    } else if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        PathBuf::from(home).join(".focusite_launcher")
+    if let Some(root) = portable_root() {
+        return root;
+    }
+    let name = if cfg!(windows) {
+        "focusite_launcher"
+    } else if cfg!(target_os = "macos") {
+        "net.focalsalt.FocusiteLauncher"
     } else {
-        PathBuf::from(".").join(".focusite_launcher")
+        "focusite-launcher"
+    };
+    dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join(name)
+}
+
+/// Where new instances go until the user picks a folder (not created). Portable build: `instances`
+/// next to the exe. Windows: Documents/My Games/FocusiteLauncher/instances. Elsewhere: ~/FocusiteLauncher/instances.
+pub fn default_instances_path() -> std::path::PathBuf {
+    if let Some(root) = portable_root() {
+        return root.join("instances");
+    }
+    let base = if cfg!(windows) {
+        dirs::document_dir().map(|d| d.join("My Games"))
+    } else {
+        dirs::home_dir()
+    };
+    match base {
+        Some(b) => b.join("FocusiteLauncher").join("instances"),
+        None => app_data_path().join("instances"),
     }
 }
 
@@ -68,6 +103,30 @@ pub enum CoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_root_needs_the_marker_next_to_the_exe() {
+        let dir = std::env::temp_dir().join(format!("focusite_portable_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("focusite.exe");
+        assert_eq!(portable_root_of(&exe), None);
+        std::fs::write(dir.join(PORTABLE_MARKER), b"").unwrap();
+        assert_eq!(portable_root_of(&exe), Some(dir.clone()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn default_paths_end_where_expected() {
+        assert!(default_instances_path().ends_with("instances"));
+        let name = app_data_path().file_name().unwrap().to_string_lossy().to_string();
+        if cfg!(windows) {
+            assert_eq!(name, "focusite_launcher");
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(name, "net.focalsalt.FocusiteLauncher");
+        } else {
+            assert_eq!(name, "focusite-launcher");
+        }
+    }
 
     #[test]
     fn test_core_error_formatting() {

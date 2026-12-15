@@ -1308,6 +1308,7 @@ version = "26.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "dirs",
  "fastnbt",
  "flate2",
  "reqwest 0.12.28",
@@ -1358,6 +1359,7 @@ dependencies = [
  "focusite-modpacks",
  "focusite-p2p",
  "image",
+ "libc",
  "notify",
  "notify-debouncer-mini",
  "reqwest 0.12.28",
