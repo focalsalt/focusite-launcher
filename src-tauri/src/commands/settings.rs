@@ -196,7 +196,7 @@ pub fn get_settings_path() -> PathBuf {
     super::get_app_data_dir().join("settings.json")
 }
 
-/// Reads only the mirror flag from settings.json (no keyring access), for hot download paths.
+/// Reads only the mirror flag from settings.json (no credential access), for hot download paths.
 pub fn is_bmclapi_mirror_enabled() -> bool {
     std::fs::read_to_string(get_settings_path())
         .ok()
@@ -218,7 +218,7 @@ pub fn load_settings_from_disk() -> LauncherSettings {
     if path.is_file() {
         if let Ok(content) = std::fs::read_to_string(&path) {
             let mut need_strip_legacy = false;
-            // Check for legacy curseforgeApiKey in plaintext settings.json and migrate to keyring
+            // Check for legacy curseforgeApiKey in plaintext settings.json and migrate to the credential file
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(legacy_key) = val.get("curseforgeApiKey").and_then(|v| v.as_str()) {
                     let trimmed = legacy_key.trim();
@@ -240,7 +240,7 @@ pub fn load_settings_from_disk() -> LauncherSettings {
         }
     }
 
-    // Retrieve sensitive API key strictly from OS keyring
+    // Retrieve sensitive API key strictly from the encrypted credential file
     let secure_key = CredentialStore::get_token(CURSEFORGE_KEY_ACCOUNT)
         .ok()
         .flatten()

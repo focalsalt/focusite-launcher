@@ -182,7 +182,7 @@ pub async fn auth_poll_device_code(app: tauri::AppHandle, device_code: String) -
         &mc_auth.access_token,
         token_resp.refresh_token.as_deref(),
     ) {
-        tracing::warn!("Failed to save credentials to keyring: {}", e);
+        tracing::warn!("Failed to save credentials: {}", e);
     }
 
     let (skin_url, skin_model, cape_url) = skin_fields(&profile);
@@ -397,7 +397,7 @@ pub fn auth_verify_offline_launch(id: String) -> Result<bool, String> {
         .find(|a| a.id == id)
         .ok_or_else(|| "E_ACCOUNT_NOT_FOUND".to_string())?;
 
-    // Check if token exists in Keyring
+    // Check if a token is stored
     let has_stored_token = focusite_auth::keyring_store::CredentialStore::get_token(&id)
         .map_err(super::ctx("E_CREDENTIAL_STORE_FAILED"))?
         .is_some();
@@ -438,7 +438,7 @@ pub async fn ensure_valid_minecraft_token(
     let refreshed = auth_refresh_profile(acc.id.clone()).await;
     match refreshed {
         Ok(refreshed_acc) => {
-            // A stale keyring token must not be passed off as a valid session.
+            // A stale stored token must not be passed off as a valid session.
             let token = if refreshed_acc.has_valid_token {
                 focusite_auth::keyring_store::CredentialStore::get_credentials(&refreshed_acc.id)
                     .ok()

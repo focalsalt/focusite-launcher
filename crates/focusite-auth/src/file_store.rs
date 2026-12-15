@@ -7,14 +7,27 @@ use crate::AuthError;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-// shortcut: serialises this process only; two launchers writing at once can lose an update. Upgrade to a
-// file lock if that is ever seen.
-static LOCK: Mutex<()> = Mutex::new(());
+/// Takes an exclusive lock on `<path>.lock` and holds it until the returned file is dropped. It makes
+/// read-modify-write cycles safe against other threads and other launcher processes.
+pub(crate) fn lock(path: &Path) -> Result<std::fs::File, AuthError> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| err(format!("cannot create directory: {e}")))?;
+    }
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_file_name(name))
+        .map_err(|e| err(format!("cannot open lock file: {e}")))?;
+    file.lock().map_err(|e| err(format!("cannot lock file: {e}")))?;
+    Ok(file)
+}
 
 fn err(msg: impl std::fmt::Display) -> AuthError {
-    AuthError::KeyringError(format!("Credential file fallback: {msg}"))
+    AuthError::CredentialError(format!("Credential file fallback: {msg}"))
 }
 
 fn default_path() -> Result<PathBuf, AuthError> {
@@ -51,20 +64,20 @@ fn save(path: &Path, map: &BTreeMap<String, String>) -> Result<(), AuthError> {
         .map_err(|e| err(format!("cannot write file: {e}")))
 }
 
+// A read needs no lock: the file is replaced by a rename, so it is always whole.
 fn read_at(path: &Path, name: &str) -> Result<Option<String>, AuthError> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     Ok(load(path)?.get(name).cloned())
 }
 
 fn write_at(path: &Path, name: &str, value: &str) -> Result<(), AuthError> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock(path)?;
     let mut map = load(path)?;
     map.insert(name.into(), value.into());
     save(path, &map)
 }
 
 fn delete_at(path: &Path, name: &str) -> Result<(), AuthError> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock(path)?;
     let mut map = load(path)?;
     if map.remove(name).is_some() {
         save(path, &map)?;

@@ -11,13 +11,13 @@ serde_json.workspace = true
 thiserror.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
 dotenvy.workspace = true
-keyring = { workspace = true }
+focusite-core = { path = "../focusite-core" }
 base64 = "0.22"
 
-# Token encryption off Windows (DPAPI covers Windows); the tests exercise it everywhere.
+# Windows encrypts with DPAPI; elsewhere an AES key is kept in the OS keychain.
 [target.'cfg(not(windows))'.dependencies]
 aes-gcm = "0.10"
+keyring = { workspace = true }
 
 [dev-dependencies]
-aes-gcm = "0.10"
 uuid.workspace = true

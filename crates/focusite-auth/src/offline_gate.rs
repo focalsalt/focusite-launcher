@@ -71,7 +71,7 @@ mod tests {
         // Full valid entitlement and stored token
         assert!(OfflineGate::verify_offline_launch(true, true, true).is_ok());
 
-        // Missing stored token in keyring
+        // Missing stored token
         assert!(OfflineGate::verify_offline_launch(true, true, false).is_err());
 
         // Account marked not offline ready
