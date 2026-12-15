@@ -69,7 +69,7 @@ mod win_dpapi {
         };
 
         if success == 0 || out_blob.pb_data.is_null() {
-            return Err(AuthError::KeyringError("DPAPI CryptProtectData failed".into()));
+            return Err(AuthError::CredentialError("DPAPI CryptProtectData failed".into()));
         }
 
         let slice = unsafe {
@@ -107,7 +107,7 @@ mod win_dpapi {
         };
 
         if success == 0 || out_blob.pb_data.is_null() {
-            return Err(AuthError::KeyringError("DPAPI CryptUnprotectData failed".into()));
+            return Err(AuthError::CredentialError("DPAPI CryptUnprotectData failed".into()));
         }
 
         let slice = unsafe {
@@ -123,7 +123,7 @@ mod win_dpapi {
     }
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(not(windows))]
 pub(crate) mod non_win_dpapi {
     use super::*;
     use aes_gcm::aead::rand_core::RngCore;
@@ -135,34 +135,60 @@ pub(crate) mod non_win_dpapi {
     const MASTER_KEY_ACCOUNT: &str = "__focusite_master_key__";
     pub const FORMAT_VERSION_AES_GCM: u8 = 0x01;
 
-    fn get_or_create_master_key() -> Result<[u8; 32], AuthError> {
-        let entry = Entry::new(crate::keyring_store::SERVICE_NAME, MASTER_KEY_ACCOUNT)
-            .map_err(|e| AuthError::KeyringError(format!("Failed to create keyring entry: {}", e)))?;
+    // Serialises read-then-create: concurrent first callers would otherwise both see NoEntry and the
+    // second write fails with "item already exists" on macOS.
+    static MASTER_KEY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Reads the stored key; `Ok(None)` when no key exists yet.
+    /// The stored key text: from the OS keyring, else from the local fallback file (no Secret Service).
+    fn read_master_key_text(entry: &Entry) -> Result<Option<String>, AuthError> {
         match entry.get_password() {
-            Ok(b64) => {
-                if let Ok(bytes) = BASE64_STANDARD.decode(&b64) {
-                    if bytes.len() == 32 {
-                        let mut key = [0u8; 32];
-                        key.copy_from_slice(&bytes);
-                        return Ok(key);
-                    }
-                }
-                Err(AuthError::KeyringError("Corrupted master key in keyring".into()))
+            Ok(b64) => Ok(Some(b64)),
+            Err(keyring::Error::NoEntry) => crate::file_store::read(MASTER_KEY_ACCOUNT),
+            Err(e) => match crate::file_store::read(MASTER_KEY_ACCOUNT) {
+                Ok(Some(b64)) => Ok(Some(b64)),
+                _ => Err(AuthError::CredentialError(format!(
+                    "Failed to read master key from keyring: {}",
+                    e
+                ))),
+            },
+        }
+    }
+
+    fn read_master_key(entry: &Entry) -> Result<Option<[u8; 32]>, AuthError> {
+        let Some(b64) = read_master_key_text(entry)? else {
+            return Ok(None);
+        };
+        match BASE64_STANDARD.decode(&b64) {
+            Ok(bytes) if bytes.len() == 32 => {
+                let mut key = [0u8; 32];
+                key.copy_from_slice(&bytes);
+                Ok(Some(key))
             }
-            Err(keyring::Error::NoEntry) => {
-                let key = Aes256Gcm::generate_key(OsRng);
-                let b64 = BASE64_STANDARD.encode(key);
-                entry.set_password(&b64).map_err(|e| {
-                    AuthError::KeyringError(format!("Failed to save master key to keyring: {}", e))
-                })?;
+            _ => Err(AuthError::CredentialError("Corrupted master key in keyring".into())),
+        }
+    }
+
+    fn get_or_create_master_key() -> Result<[u8; 32], AuthError> {
+        let _guard = MASTER_KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = Entry::new(crate::keyring_store::SERVICE_NAME, MASTER_KEY_ACCOUNT)
+            .map_err(|e| AuthError::CredentialError(format!("Failed to create keyring entry: {}", e)))?;
+        if let Some(key) = read_master_key(&entry)? {
+            return Ok(key);
+        }
+        let key = Aes256Gcm::generate_key(OsRng);
+        let b64 = BASE64_STANDARD.encode(key);
+        // When the keyring refuses the write (no Secret Service), keep the key in the private fallback file.
+        match entry.set_password(&b64).or_else(|e| crate::file_store::write(MASTER_KEY_ACCOUNT, &b64).map_err(|_| e)) {
+            Ok(()) => {
                 let mut arr = [0u8; 32];
                 arr.copy_from_slice(&key);
                 Ok(arr)
             }
-            Err(e) => Err(AuthError::KeyringError(format!(
-                "Failed to read master key from keyring: {}",
-                e
-            ))),
+            // Another process created the key between our read and write: use theirs.
+            Err(e) => read_master_key(&entry)?.ok_or_else(|| {
+                AuthError::CredentialError(format!("Failed to save master key to keyring: {}", e))
+            }),
         }
     }
 
@@ -233,7 +259,7 @@ pub fn decrypt_account_data(raw_bytes: &[u8]) -> Result<String, AuthError> {
     }
 
     if !raw_bytes.starts_with(MAGIC_HEADER) {
-        return Err(AuthError::KeyringError(
+        return Err(AuthError::CredentialError(
             "E_CREDENTIAL_FILE_INVALID".into(),
         ));
     }
@@ -245,7 +271,7 @@ pub fn decrypt_account_data(raw_bytes: &[u8]) -> Result<String, AuthError> {
     let decrypted = non_win_dpapi::unprotect(cipher)?;
 
     String::from_utf8(decrypted).map_err(|e| {
-        AuthError::KeyringError(format!("E_CREDENTIAL_DECRYPT_FAILED: {}", e))
+        AuthError::CredentialError(format!("E_CREDENTIAL_DECRYPT_FAILED: {}", e))
     })
 }
 
@@ -275,6 +301,7 @@ mod tests {
         assert_eq!(decrypted, plain);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn test_dpapi_legacy_xored_fallback() {
         let plain = r#"{"accounts":[],"active_account_id":"acc-1"}"#;
@@ -283,6 +310,7 @@ mod tests {
         assert_eq!(String::from_utf8(unprot).unwrap(), plain);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn test_non_win_dpapi_aes_gcm_roundtrip() {
         let plain = b"{\"secret\":\"linux_macos_aes_gcm_test\"}";

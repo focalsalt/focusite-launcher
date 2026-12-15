@@ -145,7 +145,7 @@ pub fn instance_root(id: &str) -> Result<focusite_core::instance_path::InstanceD
 /// Resolves the base directory where Minecraft instances reside: the user-chosen folder,
 /// or %APPDATA%/focusite_launcher/instances/ by default.
 pub fn get_instances_dir() -> PathBuf {
-    super::settings::custom_instances_dir().unwrap_or_else(|| super::get_app_data_dir().join("instances"))
+    super::settings::custom_instances_dir().unwrap_or_else(focusite_core::default_instances_path)
 }
 
 /// A folder name derived from `name` that does not exist yet in `base` ("Name", "Name (2)", ...).
@@ -499,6 +499,8 @@ pub fn validate_custom_jar_name(name: &str) -> Result<String, String> {
         || bare != name
         || bare.starts_with('.')
         || bare.contains(':')
+        // Off Windows `\` is an ordinary file-name character, but a name with one would escape on Windows.
+        || bare.contains('\\')
         || !bare.to_ascii_lowercase().ends_with(".jar")
     {
         return Err("E_JAR_NAME_INVALID".into());
