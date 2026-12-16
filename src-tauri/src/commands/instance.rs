@@ -320,20 +320,22 @@ pub fn watched_dirs(inst_dir: &Path, caps: &VersionCapabilities) -> Vec<(Content
         .collect()
 }
 
-/// Dot-folders and folders carrying the Windows "hidden" attribute are not instances.
+/// Dot-folders and folders marked hidden by the OS (the Windows "hidden" attribute, the macOS UF_HIDDEN flag) are not instances.
 pub fn is_hidden_dir(path: &Path) -> bool {
-    if path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
-        return true;
-    }
+    let dotted = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        if let Ok(meta) = fs::metadata(path) {
-            return meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
-        }
+        dotted || fs::metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
     }
-    false
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        dotted || fs::metadata(path).is_ok_and(|m| m.st_flags() & libc::UF_HIDDEN != 0)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    dotted
 }
 
 pub fn list_instances_blocking() -> Result<Vec<InstanceSummaryDto>, String> {
@@ -1365,6 +1367,31 @@ mod tests {
         assert!(validate_safe_id("/root").is_err());
         assert!(validate_safe_id("").is_err());
         assert!(validate_safe_id("World:Test").is_err());
+    }
+
+    #[test]
+    fn hidden_folders_are_not_instances() {
+        let base = std::env::temp_dir().join(format!("focusite_hidden_{}", uuid::Uuid::new_v4()));
+        let plain = base.join("plain");
+        let dotted = base.join(".dotted");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::create_dir_all(&dotted).unwrap();
+        assert!(!is_hidden_dir(&plain));
+        assert!(is_hidden_dir(&dotted));
+        // The OS flag hides a folder whose name has no dot (macOS UF_HIDDEN, Windows hidden attribute).
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("chflags").arg("hidden").arg(&plain).status().unwrap();
+            assert!(status.success());
+            assert!(is_hidden_dir(&plain));
+        }
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("attrib").arg("+h").arg(&plain).status().unwrap();
+            assert!(status.success());
+            assert!(is_hidden_dir(&plain));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
