@@ -105,6 +105,15 @@ pub fn list_system_javas() -> Result<Vec<JavaInstallation>, String> {
     Ok(scan_system_javas())
 }
 
+/// Installed RAM in MB, for capping the memory sliders and the memory fix.
+#[tauri::command]
+pub fn get_system_memory_mb() -> u64 {
+    // 0 when unreadable: the UI then keeps its built-in limit.
+    let Ok(mut sys) = sysinfo::System::new() else { return 0 };
+    sys.refresh_memory();
+    sys.total_memory() / (1024 * 1024)
+}
+
 #[tauri::command]
 pub fn get_instance_running_status(instance_id: String) -> Result<Option<RunningProcessInfo>, String> {
     validate_safe_id(&instance_id)?;

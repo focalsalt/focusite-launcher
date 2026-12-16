@@ -20,7 +20,7 @@ import {
   InstanceStatusEvent,
   LogFileEntry,
 } from "@/services/instanceService";
-import { diagnosticService } from "@/services/diagnosticService";
+import { diagnosticService, type FixAction } from "@/services/diagnosticService";
 import {
   diagnosisReducer,
   historyReducer,
@@ -43,6 +43,7 @@ import { toast } from "@/lib/toast";
 import { Toaster } from "@/components/ui/Toaster";
 import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 import { cn } from "@/lib/utils";
+import { ramLimit } from "@/lib/systemMemory";
 
 /** Keeps the newest lines in memory; older ones are dropped. */
 const MAX_LOG_LINES = 10_000;
@@ -203,12 +204,17 @@ export const LogWindow: React.FC = () => {
   }, [historyText, activeInstanceId]);
   const shownLogs = viewingHistory ? historyEvents : logs;
 
-  const runDiagnosis = async (currentLogs = shownLogs) => {
+  /** `fromDiskOf`: read latest.log and the crash report of that instance first; the shown text is the fallback. */
+  const runDiagnosis = async (currentLogs = shownLogs, fromDiskOf?: string) => {
     if (currentLogs.length === 0) return;
     dispatchDiagnosis({ type: "started" });
     try {
-      const fullText = currentLogs.map((l) => l.line).join("\n");
-      const res = await diagnosticService.diagnoseLogContent(fullText);
+      let res = fromDiskOf
+        ? await diagnosticService.diagnoseInstanceLog(fromDiskOf).catch(() => null)
+        : null;
+      if (!res?.hasCrash) {
+        res = await diagnosticService.diagnoseLogContent(currentLogs.map((l) => l.line).join("\n"));
+      }
       dispatchDiagnosis({ type: "done", result: res });
     } catch (e) {
       console.error("Failed to run log diagnosis:", e);
@@ -271,7 +277,7 @@ export const LogWindow: React.FC = () => {
         setTimeout(() => {
           flushLogs();
           setLogs((currentLogs) => {
-            runDiagnosis(currentLogs);
+            runDiagnosis(currentLogs, event.payload.instance_id);
             return currentLogs;
           });
         }, 300);
@@ -317,6 +323,73 @@ export const LogWindow: React.FC = () => {
     const row = (e.target as HTMLElement).closest<HTMLElement>("[data-log-row]");
     const text = row?.querySelector("[data-log-text]")?.textContent;
     return text ? [{ label: t.contextMenu.copyLine, icon: Copy, onSelect: () => void copy(text) }] : [];
+  };
+
+  /** Runs one fix button of the diagnosis card; each press is the user's confirmation. */
+  const runFix = async (action: FixAction) => {
+    if (!activeInstanceId) return;
+    const fix = t.logWin.fix;
+    try {
+      switch (action.type) {
+        case "retry":
+          dispatchDiagnosis({ type: "dismiss" });
+          autoDiagnosedRef.current = false;
+          handleClearLogs();
+          // No account given: the backend uses the signed-in one.
+          await instanceService.launchInstance(activeInstanceId);
+          break;
+        case "copyLog":
+          await handleCopyLogs();
+          break;
+        case "openModsFolder":
+          await instanceService.openInstanceDirectory(activeInstanceId, "mods");
+          break;
+        case "switchJava": {
+          const javas = await instanceService.listSystemJavas();
+          const java = javas.find((j) => j.major_version === action.major);
+          if (!java) {
+            toast(fix.noJava(action.major), "error");
+            return;
+          }
+          await instanceService.updateInstanceSettings(activeInstanceId, { javaPath: java.path });
+          toast(fix.switched(action.major), "success");
+          break;
+        }
+        case "raiseMemory": {
+          const [total, inst] = await Promise.all([
+            instanceService.getSystemMemoryMb(),
+            instanceService.getInstance(activeInstanceId),
+          ]);
+          // At least 2 GB more than now, never past what this machine can give.
+          const limit = ramLimit(total);
+          const mb = Math.min(limit, Math.max(action.maxMb, (inst?.maxMemoryMb ?? 0) + 2048));
+          if (inst?.maxMemoryMb && mb <= inst.maxMemoryMb) {
+            toast(fix.atLimit(limit), "error");
+            return;
+          }
+          await instanceService.updateInstanceSettings(activeInstanceId, { maxMemoryMb: mb });
+          toast(fix.raised(mb), "success");
+          break;
+        }
+      }
+    } catch (e) {
+      toast(`${fix.failed}: ${toUserMessage(e)}`, "error");
+    }
+  };
+
+  // Only the buttons this card knows how to run; the rest (disableMod, driver help...) arrive in later steps.
+  const fixActions = (diagnosticResult?.actions ?? []).filter((a) =>
+    ["retry", "copyLog", "openModsFolder", "switchJava", "raiseMemory"].includes(a.type),
+  );
+  const fixLabel = (a: FixAction) => {
+    const fix = t.logWin.fix;
+    switch (a.type) {
+      case "switchJava": return fix.switchJava(a.major);
+      case "raiseMemory": return fix.raiseMemory(a.maxMb);
+      case "retry": return fix.retry;
+      case "copyLog": return fix.copyLog;
+      default: return fix.openModsFolder;
+    }
   };
 
   const handleClearLogs = () => {
@@ -555,6 +628,23 @@ export const LogWindow: React.FC = () => {
                   {diagnosticResult.suggestion}
                 </div>
               </div>
+
+              {fixActions.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {fixActions.map((action) => (
+                    <Button
+                      key={JSON.stringify(action)}
+                      size="sm"
+                      variant={action.type === "retry" ? "default" : "outline"}
+                      disabled={action.type === "retry" && isLive}
+                      onClick={() => void runFix(action)}
+                      className="h-7 text-xs"
+                    >
+                      {fixLabel(action)}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           </DialogContent>
         )}
