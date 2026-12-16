@@ -27,10 +27,22 @@ pub fn diagnose_instance_log(instance_id: String) -> Result<DiagnosticResult, St
             details: vec![],
             suggestion: tr!("啟動實例後若發生異常，智慧診斷模組將在此提供根因分析與修復指引。", "If something goes wrong after launching, the cause and a fix are shown here."),
             execution_time_micros: 0,
+            actions: vec![],
         });
     }
 
-    let content = read_log_tail(&log_file).map_err(super::ctx("E_INSTANCE_LOG_UNREADABLE"))?;
+    let mut content = read_log_tail(&log_file).map_err(super::ctx("E_INSTANCE_LOG_UNREADABLE"))?;
+    // A crash report names the cause more often than the log does, so it is read with the log.
+    let log_modified_ms = std::fs::metadata(&log_file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    if let Some(report) = super::logs::crash_report_for_run(&crate::commands::instance::instance_root(&instance_id)?, log_modified_ms) {
+        content.push('\n');
+        content.push_str(&report);
+    }
     Ok(DIAGNOSTIC_ENGINE.diagnose_structured(&content, ui_language::is_zh()))
 }
 

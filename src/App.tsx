@@ -509,7 +509,11 @@ function MainApp() {
         <LaunchInstallModal activeInstanceId={selectedInstanceId || activeInstance?.id || null} />
       </Suspense>
 
-      <LocationConsentDialog open={askLocation && bootStage === "ready" && !showOnboarding} onAnswer={answerLocation} />
+      {/* Asked where it matters: when the camp is first shown, not at startup. */}
+      <LocationConsentDialog
+        open={askLocation && bootStage === "ready" && !showOnboarding && currentView === "home" && home.nav === "p2p"}
+        onAnswer={answerLocation}
+      />
 
       <ShortcutsDialog open={isShortcutsOpen} onOpenChange={setIsShortcutsOpen} />
 

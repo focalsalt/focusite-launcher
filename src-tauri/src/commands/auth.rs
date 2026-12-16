@@ -518,16 +518,6 @@ mod tests {
         assert!(err.starts_with("E_ACCOUNT_STORE_UNREADABLE"), "{err}");
     }
 
-    /// Experiment, run by CI on macOS only (after the focusite-auth tests created the keychain item): does a second,
-    /// unsigned test binary hang reading it? A timeout there confirms the cause; a pass means the theory is wrong.
-    #[cfg(not(windows))]
-    #[test]
-    #[ignore = "keychain experiment; CI runs it on its own with a timeout"]
-    fn keychain_master_key_is_readable_from_a_second_test_binary() {
-        let encrypted = focusite_auth::dpapi::encrypt_account_data("{}").unwrap();
-        assert_eq!(focusite_auth::dpapi::decrypt_account_data(&encrypted).unwrap(), "{}");
-    }
-
     #[test]
     fn test_dpapi_store_roundtrip_logic() {
         let store = AccountStoreFile {

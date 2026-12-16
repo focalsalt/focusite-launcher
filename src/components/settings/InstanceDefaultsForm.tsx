@@ -6,15 +6,15 @@ import { splitArgs } from "@/lib/launchOptions";
 import { toast } from "@/lib/toast";
 import { toUserMessage } from "@/lib/errorMessage";
 import { useI18n } from "@/i18n";
+import { RAM_MIN, ramTicks } from "@/lib/systemMemory";
+import { useRamMax } from "@/hooks/useRamMax";
 
-const RAM_MIN = 1024;
-const RAM_MAX = 16384;
 const RAM_DEFAULT = 4096;
 
 const toForm = (defaults: InstanceDefaults = {}) => ({
   // The minimum is not editable here; it is passed through unchanged.
   min: defaults.minMemoryMb ?? 0,
-  max: Math.min(RAM_MAX, Math.max(RAM_MIN, defaults.maxMemoryMb ?? RAM_DEFAULT)),
+  max: Math.max(RAM_MIN, defaults.maxMemoryMb ?? RAM_DEFAULT),
   jvm: defaults.customJvmArgs?.join(" ") ?? "",
 });
 
@@ -23,6 +23,8 @@ export const InstanceDefaultsForm: React.FC = () => {
   const { t } = useI18n();
   const id = useId();
   const [form, setForm] = useState(() => toForm());
+  const ramMax = useRamMax();
+  const shownMax = Math.min(form.max, ramMax);
 
   useEffect(() => {
     settingsService
@@ -49,7 +51,7 @@ export const InstanceDefaultsForm: React.FC = () => {
       const saved = await settingsService.updateSettings({
         instanceDefaults: {
           minMemoryMb: form.min || undefined,
-          maxMemoryMb: form.max,
+          maxMemoryMb: shownMax,
           customJvmArgs: splitArgs(form.jvm),
         },
       });
@@ -67,23 +69,23 @@ export const InstanceDefaultsForm: React.FC = () => {
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-300">{t.settings.defaultsMaxMemory}</span>
-          <span className="font-mono text-xs text-brand-light">{form.max} MB</span>
+          <span className="font-mono text-xs text-brand-light">{shownMax} MB</span>
         </div>
         <Slider
-          value={form.max}
+          value={shownMax}
           min={RAM_MIN}
-          max={RAM_MAX}
+          max={ramMax}
           step={512}
           onChange={(max) => setForm((f) => ({ ...f, max }))}
         />
         <div className="relative h-4 font-mono text-3xs text-slate-400">
-          {[RAM_MIN, RAM_DEFAULT, 8192, RAM_MAX].map((v) => (
+          {ramTicks(ramMax).map((v) => (
             <span
               key={v}
               className="absolute whitespace-nowrap"
               style={{
-                left: `calc(8px + (100% - 16px) * ${(v - RAM_MIN) / (RAM_MAX - RAM_MIN)})`,
-                transform: v === RAM_MIN ? "none" : v === RAM_MAX ? "translateX(-100%)" : "translateX(-50%)",
+                left: `calc(8px + (100% - 16px) * ${(v - RAM_MIN) / Math.max(1, ramMax - RAM_MIN)})`,
+                transform: v === RAM_MIN ? "none" : v === ramMax ? "translateX(-100%)" : "translateX(-50%)",
               }}
             >
               {v === RAM_DEFAULT ? t.instSettings.recommended4096 : `${v} MB`}

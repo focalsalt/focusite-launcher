@@ -27,7 +27,7 @@ export interface TurnServer {
   credential?: string;
 }
 
-export type FirewallAdvice = "windows" | "linux" | "none";
+export type FirewallAdvice = "linux" | "none";
 
 export const p2pService = {
 
@@ -57,13 +57,8 @@ export const p2pService = {
   joinWithOffer: (offerCode: string, turn: TurnServer[] = [], localPort?: number): Promise<TunnelCodeDto> =>
     transport.call<TunnelCodeDto>("p2p_join_with_offer", { offerCode, localPort: localPort ?? null, turn }),
 
-  /** Which firewall step applies before a party on this OS: add the rule (Windows), allow the ports by hand (Linux), or none. */
+  /** Which firewall step applies before a party on this OS: allow the ports by hand (Linux), or none. */
   firewallAdvice: (): Promise<FirewallAdvice> => transport.call<FirewallAdvice>("p2p_firewall_advice"),
-
-  /** Windows: adds the inbound allow rule; shows one administrator prompt. */
-  firewallSetup: async (): Promise<void> => {
-    await transport.call("p2p_firewall_setup");
-  },
 
   /** Starts reporting the local game's LAN world through the `lan-world` event. */
   watchLanWorld: async (): Promise<void> => {

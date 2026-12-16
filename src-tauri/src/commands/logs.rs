@@ -68,6 +68,19 @@ fn list_files(instance_dir: &Path) -> Vec<LogFileEntry> {
     all
 }
 
+/// A crash report counts for the last run when it was written about when that run's log was (the game writes
+/// both as it dies); an older one belongs to an earlier crash and must not be blamed on this run.
+const CRASH_REPORT_SLACK_MS: i64 = 2 * 60 * 1000;
+
+/// Text of the newest crash report that belongs to the run whose `latest.log` was last written at `log_modified_ms`.
+pub(super) fn crash_report_for_run(instance_dir: &Path, log_modified_ms: i64) -> Option<String> {
+    let newest = list_kind(instance_dir, "crash").into_iter().max_by_key(|f| f.modified)?;
+    if newest.modified < log_modified_ms - CRASH_REPORT_SLACK_MS {
+        return None;
+    }
+    read_file(instance_dir, "crash", &newest.name).ok()
+}
+
 /// Reads one file as text (gzip is unpacked); long files are cut to their last `MAX_READ_BYTES`.
 fn read_file(instance_dir: &Path, kind: &str, name: &str) -> Result<String, String> {
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") || name.contains(':') {
@@ -137,6 +150,20 @@ pub async fn open_instance_log_window(app: AppHandle, instance_id: String) -> Re
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn crash_report_only_counts_for_its_own_run() {
+        let root = std::env::temp_dir().join(format!("logs_crash_for_run_{}", std::process::id()));
+        let dir = root.join("minecraft").join("crash-reports");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(crash_report_for_run(&root, 0).is_none());
+        fs::write(dir.join("crash-new.txt"), "fresh").unwrap();
+        let modified = list_kind(&root, "crash")[0].modified;
+        assert_eq!(crash_report_for_run(&root, modified).as_deref(), Some("fresh"));
+        // The log was written long after the report: the report is from an earlier run.
+        assert!(crash_report_for_run(&root, modified + CRASH_REPORT_SLACK_MS + 1).is_none());
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn lists_and_reads_logs_and_crash_reports() {

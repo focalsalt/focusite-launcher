@@ -5,7 +5,7 @@ use crate::localized;
 use regex::{Regex, RegexSet};
 use std::sync::LazyLock;
 use std::time::Instant;
-use crate::rules::{DiagnosticReport, DiagnosticResult, DiagnosticSeverity};
+use crate::rules::{DiagnosticReport, DiagnosticResult, DiagnosticSeverity, FixAction};
 
 pub fn class_file_version_to_java(version: &str) -> &'static str {
     let major = version.trim().split('.').next().unwrap_or("");
@@ -81,6 +81,15 @@ pub enum PackKind {
     Shader,
 }
 
+/// AST node for a mixin that failed to apply, which is how two mods usually show a conflict.
+#[derive(Debug, Clone)]
+pub struct ModConflictNode {
+    /// The first log line that reported the failure.
+    pub line: String,
+    /// The mod the line names (`from mod <id>`); not every line does.
+    pub mod_id: Option<String>,
+}
+
 /// Parsed Abstract Syntax Tree document of Minecraft log text.
 #[derive(Debug, Clone, Default)]
 pub struct LogAstDocument {
@@ -89,6 +98,11 @@ pub struct LogAstDocument {
     pub fabric_resolutions: Vec<FabricResolutionNode>,
     pub duplicates: Vec<ModDuplicateNode>,
     pub pack_issues: Vec<PackIssueNode>,
+    /// The first log line saying the graphics driver cannot do OpenGL.
+    pub gpu_issue: Option<String>,
+    pub mod_conflict: Option<ModConflictNode>,
+    /// The first log line saying a native library (LWJGL) could not be found or loaded.
+    pub native_issue: Option<String>,
     pub has_crash_marker: bool,
 }
 
@@ -96,6 +110,19 @@ pub struct LogAstDocument {
 const PACK_DATAPACK: &str = r"(?i)[^\n]*(?:failed to load data ?packs?|couldn't load data ?pack|could not load data ?pack|error loading data ?pack|couldn't parse data file|failed to parse data file|invalid data ?pack|can't proceed with server load)[^\n]*";
 const PACK_RESOURCEPACK: &str = r"(?i)[^\n]*(?:failed to load resource ?pack|couldn't load resource ?pack|could not load resource ?pack|error loading resource ?pack|invalid pack\.mcmeta|unable to parse pack\.mcmeta|couldn't parse pack\.mcmeta|failed to load pack\.mcmeta|couldn't load pack)[^\n]*";
 const PACK_SHADER: &str = r"(?i)[^\n]*(?:failed to compile (?:the )?(?:shader|program)|error compiling shader|shader compil\w+ (?:failed|error)|failed to (?:load|read|parse) shader ?pack|could not load shader ?pack|failed to link (?:shader )?program|failed to load shader ?pack)[^\n]*";
+
+// A graphics driver without OpenGL ("Pixel format not accelerated" is LWJGL 2, the other is Intel's wording).
+const GPU_DRIVER: &str = r"(?i)[^\n]*(?:pixel format not accelerated|driver does not appear to support opengl)[^\n]*";
+// Mixin (the patching library of Fabric and Forge mods) could not apply a mod's patch: version skew or two mods fighting.
+const MOD_CONFLICT: &str = r"[^\n]*(?:FAILED during APPLY|MixinApplyError|failed injection check|Critical injection failure)[^\n]*";
+
+// LWJGL cannot find its native library: the game files are incomplete or a program removed them.
+const NATIVE_LIB: &str = r"[^\n]*(?:UnsatisfiedLinkError|Failed to locate library|Failed to load a library)[^\n]*";
+
+static RE_NATIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(NATIVE_LIB).unwrap());
+static RE_FROM_MOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"from mod ([A-Za-z0-9_\-\.]+)").unwrap());
+static RE_GPU: LazyLock<Regex> = LazyLock::new(|| Regex::new(GPU_DRIVER).unwrap());
+static RE_MOD_CONFLICT: LazyLock<Regex> = LazyLock::new(|| Regex::new(MOD_CONFLICT).unwrap());
 
 static RE_PACKS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     [PACK_DATAPACK, PACK_RESOURCEPACK, PACK_SHADER].map(|p| Regex::new(p).unwrap())
@@ -108,10 +135,13 @@ static REGEX_SET: LazyLock<RegexSet> = LazyLock::new(|| {
         r"Mod '([^']+)'(?:.+?)? requires ([^,\n!]+)",
         r"Incompatible mod set!.*?- Mod '([^']+)' requires ([^,\n!]+)",
         r"(?:Duplicate mod id found: ([a-zA-Z0-9_\-]+)|Duplicate mods found:\s*(\[.+?\])|Found duplicate mods:\s*(\[.+?\]))",
-        r"(?i)(Exception in thread|Crash Report|# A fatal error has been detected|The game crashed whilst|Process crashed with exit code)",
+        r"(?i)(Exception in thread|Crash Report|# A fatal error has been detected|The game crashed whilst|Process crashed with exit code|A mod crashed on startup)",
         PACK_DATAPACK,
         PACK_RESOURCEPACK,
         PACK_SHADER,
+        GPU_DRIVER,
+        MOD_CONFLICT,
+        NATIVE_LIB,
     ])
     .expect("Failed to compile diagnostic RegexSet")
 });
@@ -217,6 +247,22 @@ impl LogDiagnosticEngine {
             }
         }
 
+        // 9-10: graphics driver, mod conflict
+        if matches.matched(9) {
+            doc.gpu_issue = RE_GPU.find(log_content).map(|m| m.as_str().trim().chars().take(300).collect());
+        }
+        if matches.matched(10) {
+            doc.mod_conflict = RE_MOD_CONFLICT.find(log_content).map(|m| {
+                let line: String = m.as_str().trim().chars().take(300).collect();
+                let mod_id = RE_FROM_MOD.captures(&line).map(|c| c[1].to_string());
+                ModConflictNode { line, mod_id }
+            });
+        }
+
+        if matches.matched(11) {
+            doc.native_issue = RE_NATIVE.find(log_content).map(|m| m.as_str().trim().chars().take(300).collect());
+        }
+
         // 5: General Crash Marker
         doc.has_crash_marker = matches.matched(5);
 
@@ -227,6 +273,12 @@ impl LogDiagnosticEngine {
     pub fn diagnose_structured(&self, log_content: &str, zh: bool) -> DiagnosticResult {
         let start = Instant::now();
         let ast = self.parse_ast(log_content);
+        let mut result = self.diagnose_ast(&ast, zh, start);
+        result.actions = actions_for(&result.root_cause_type, &ast);
+        result
+    }
+
+    fn diagnose_ast(&self, ast: &LogAstDocument, zh: bool, start: Instant) -> DiagnosticResult {
 
         // 1. Check for Java Version Mismatch in AST
         if let Some(exc) = ast.exceptions.iter().find(|e| e.exception_class.contains("UnsupportedClassVersionError")) {
@@ -251,6 +303,7 @@ impl LogDiagnosticEngine {
                 ],
                 suggestion: localized!(zh, "請前往實例設定中將 Java 執行環境切換至 {} 或更新版本。", "Switch the Java runtime in the instance settings to {} or newer.", req_name),
                 execution_time_micros,
+                actions: Vec::new(),
             };
         }
 
@@ -268,6 +321,7 @@ impl LogDiagnosticEngine {
                 ],
                 suggestion: localized!(zh, "請前往實例設定將「JVM 最大分配記憶體 (Max Heap)」調大（建議至少 4096 MB 或 6144 MB）。", "Raise the maximum JVM memory (Max Heap) in the instance settings, to at least 4096 MB or 6144 MB."),
                 execution_time_micros,
+                actions: Vec::new(),
             };
         }
 
@@ -284,6 +338,7 @@ impl LogDiagnosticEngine {
                 ],
                 suggestion: localized!(zh, "請於模組工作坊搜尋並下載安裝相應的依賴模組（如 {}）。", "Search the mod workshop and install the dependency ({}).", node.missing_dependency),
                 execution_time_micros,
+                actions: Vec::new(),
             };
         }
 
@@ -300,6 +355,63 @@ impl LogDiagnosticEngine {
                 ],
                 suggestion: localized!(zh, "請開啟實例 mods 資料夾，檢查並刪除重複的舊版 .jar 檔案。", "Open the instance mods folder and delete the older duplicate .jar files."),
                 execution_time_micros,
+                actions: Vec::new(),
+            };
+        }
+
+        // 4b. Graphics driver without OpenGL. The launcher cannot fix a driver, so the text says what to do.
+        if let Some(line) = &ast.gpu_issue {
+            let execution_time_micros = start.elapsed().as_micros() as u64;
+            return DiagnosticResult {
+                has_crash: true,
+                root_cause_type: "GraphicsDriver".into(),
+                summary: localized!(zh, "顯示卡驅動不支援 OpenGL，遊戲無法開啟視窗", "The graphics driver does not support OpenGL, so the game cannot open its window"),
+                details: vec![
+                    line.clone(),
+                    localized!(zh, "筆電有雙顯示卡時，遊戲可能跑在內建顯示卡上；請在系統的圖形設定中讓 Java 使用獨立顯示卡", "On a laptop with two graphics cards the game may be running on the built-in one; set Java to use the dedicated card in the system graphics settings"),
+                    localized!(zh, "若裝置管理員顯示「Microsoft Basic Display Driver」，代表還沒安裝顯示卡廠商的驅動", "If Device Manager shows \"Microsoft Basic Display Driver\", the graphics vendor's driver is not installed"),
+                ],
+                suggestion: localized!(zh, "請到顯示卡廠商（Intel、NVIDIA 或 AMD）下載並安裝最新驅動後重新啟動電腦。", "Download and install the latest driver from the graphics vendor (Intel, NVIDIA or AMD), then restart the computer."),
+                execution_time_micros,
+                actions: Vec::new(),
+            };
+        }
+
+        // 4b2. LWJGL cannot find its native library (game files missing or removed).
+        if let Some(line) = &ast.native_issue {
+            let execution_time_micros = start.elapsed().as_micros() as u64;
+            return DiagnosticResult {
+                has_crash: true,
+                root_cause_type: "NativeLibrary".into(),
+                summary: localized!(zh, "遊戲的原生函式庫（LWJGL）找不到，遊戲無法啟動", "The game's native library (LWJGL) was not found, so the game cannot start"),
+                details: vec![
+                    line.clone(),
+                    localized!(zh, "通常是遊戲檔案不完整，或防毒軟體移除了解壓出的函式庫檔案", "This usually means the game files are incomplete, or antivirus software removed the extracted library files"),
+                ],
+                suggestion: localized!(zh, "請讓防毒軟體放行啟動器與實例資料夾，再重新安裝這個實例的遊戲版本；仍失敗時請複製日誌回報。", "Let your antivirus allow the launcher and the instance folder, then reinstall this instance's game version; if it still fails, copy the log and report it."),
+                execution_time_micros,
+                actions: Vec::new(),
+            };
+        }
+
+        // 4c. A mod's mixin failed to apply.
+        if let Some(node) = &ast.mod_conflict {
+            let execution_time_micros = start.elapsed().as_micros() as u64;
+            let named = node.mod_id.clone().unwrap_or_else(|| "?".into());
+            return DiagnosticResult {
+                has_crash: true,
+                root_cause_type: "ModConflict".into(),
+                summary: match &node.mod_id {
+                    Some(id) => localized!(zh, "模組「{}」無法套用，可能與其他模組衝突或版本不符", "The mod {} could not be applied; it may conflict with another mod or not match this version", id),
+                    None => localized!(zh, "有模組無法套用，可能與其他模組衝突或版本不符", "A mod could not be applied; it may conflict with another mod or not match this version"),
+                },
+                details: vec![
+                    node.line.clone(),
+                    localized!(zh, "疑似模組：{}", "Suspected mod: {}", named),
+                ],
+                suggestion: localized!(zh, "請更新該模組與載入器到相符的版本，或先停用最近新增的模組再試。", "Update the mod and the loader to matching versions, or disable the most recently added mods and try again."),
+                execution_time_micros,
+                actions: Vec::new(),
             };
         }
 
@@ -333,6 +445,7 @@ impl LogDiagnosticEngine {
                 details: vec![node.line.clone()],
                 suggestion: if zh { fix_zh.into() } else { fix_en.into() },
                 execution_time_micros,
+                actions: Vec::new(),
             };
         }
 
@@ -355,6 +468,7 @@ impl LogDiagnosticEngine {
                 localized!(zh, "無須修復。", "Nothing to fix.")
             },
             execution_time_micros,
+            actions: Vec::new(),
         }
     }
 
@@ -374,6 +488,44 @@ impl LogDiagnosticEngine {
             affected_files: res.details,
         }]
     }
+}
+
+/// Java major version a class file version needs (class file 52 is Java 8, 65 is Java 21).
+fn java_major_of(class_file_version: &str) -> Option<u32> {
+    let major: u32 = class_file_version.trim().split('.').next()?.parse().ok()?;
+    major.checked_sub(44).filter(|m| *m >= 5)
+}
+
+/// The buttons for a result. Nothing is offered for a cause that is not recognised beyond retry and copy.
+fn actions_for(root_cause: &str, ast: &LogAstDocument) -> Vec<FixAction> {
+    let mut actions = match root_cause {
+        "JavaMismatch" => ast
+            .exceptions
+            .iter()
+            .find_map(|e| e.class_file_version_required.as_deref().and_then(java_major_of))
+            .map(|major| vec![FixAction::SwitchJava { major }])
+            .unwrap_or_default(),
+        // 4096 MB is what the suggestion text tells the user to use at least.
+        "OutOfMemory" => vec![FixAction::RaiseMemory { max_mb: 4096 }],
+        "MissingFabricApi" => ast
+            .fabric_resolutions
+            .first()
+            .map(|n| vec![FixAction::InstallDependency { name: n.missing_dependency.clone() }])
+            .unwrap_or_default(),
+        "DuplicateMods" => vec![FixAction::OpenModsFolder],
+        "GraphicsDriver" => vec![FixAction::OpenDriverHelp],
+        // A mod id is not a file name, so the mod can only be disabled once the caller maps it to a jar.
+        "ModConflict" => match ast.mod_conflict.as_ref().and_then(|n| n.mod_id.clone()) {
+            Some(mod_id) => vec![FixAction::DisableMod { mod_id }],
+            None => vec![FixAction::OpenModsFolder],
+        },
+        _ => Vec::new(),
+    };
+    if root_cause != "Clean" {
+        actions.push(FixAction::Retry);
+        actions.push(FixAction::CopyLog);
+    }
+    actions
 }
 
 impl Default for LogDiagnosticEngine {
@@ -460,6 +612,84 @@ mod tests {
             assert!(!res.has_crash);
             assert_eq!(res.details.len(), 1);
         }
+    }
+
+    #[test]
+    fn test_diagnose_graphics_driver() {
+        let engine = LogDiagnosticEngine::new();
+        let log = "Caused by: org.lwjgl.LWJGLException: Pixel format not accelerated\n\tat org.lwjgl.opengl.WindowsPeerInfo.nChoosePixelFormat(Native Method)";
+        let res = engine.diagnose_structured(log, false);
+        assert!(res.has_crash);
+        assert_eq!(res.root_cause_type, "GraphicsDriver");
+        assert_eq!(res.actions, vec![FixAction::OpenDriverHelp, FixAction::Retry, FixAction::CopyLog]);
+        let res = engine.diagnose_structured("The driver does not appear to support OpenGL.", true);
+        assert_eq!(res.root_cause_type, "GraphicsDriver");
+    }
+
+    /// A real startup crash (Fabric 0.19.5, Sodium) that an earlier version reported as "Clean".
+    #[test]
+    fn test_diagnose_missing_native_library() {
+        let engine = LogDiagnosticEngine::new();
+        let log = "[21:52:06] [main/INFO]: Searching for graphics cards...\n\
+[LWJGL] Failed to load a library. Possible solutions:\n\
+[21:52:06] [main/ERROR]: A mod crashed on startup!\n\
+net.fabricmc.loader.impl.FormattedException: java.lang.RuntimeException: Could not execute entrypoint stage 'preLaunch' due to errors, provided by 'sodium'\n\
+Caused by: java.lang.UnsatisfiedLinkError: Failed to locate library: lwjgl.dll\n\
+\tat knot//org.lwjgl.system.Library.loadSystem(Library.java:177)";
+        let res = engine.diagnose_structured(log, true);
+        assert!(res.has_crash);
+        assert_eq!(res.root_cause_type, "NativeLibrary");
+        assert_eq!(res.actions, vec![FixAction::Retry, FixAction::CopyLog]);
+
+        // A startup crash with no cause we know is still a crash, never "Clean".
+        let res = engine.diagnose_structured("[10:00:00] [main/ERROR]: A mod crashed on startup!\nnet.fabricmc.loader.impl.FormattedException: boom", false);
+        assert!(res.has_crash);
+        assert_eq!(res.root_cause_type, "UnknownCrash");
+    }
+
+    #[test]
+    fn test_diagnose_mod_conflict() {
+        let engine = LogDiagnosticEngine::new();
+        let named = "Caused by: org.spongepowered.asm.mixin.throwables.MixinApplyError: Mixin [right_click_chest_boat.mixins.json:BoatInteractMixin from mod right_click_chest_boat] FAILED during APPLY";
+        let res = engine.diagnose_structured(named, false);
+        assert_eq!(res.root_cause_type, "ModConflict");
+        assert_eq!(res.actions[0], FixAction::DisableMod { mod_id: "right_click_chest_boat".into() });
+        assert!(res.details[0].contains("BoatInteractMixin"));
+
+        // A line that names no mod can only send the user to the mods folder.
+        let anon = "Mixin [valhelsia_core.mixins.json:client.ModelBlockRendererMixin] from phase [DEFAULT] in config [valhelsia_core.mixins.json] FAILED during APPLY";
+        let res = engine.diagnose_structured(anon, false);
+        assert_eq!(res.root_cause_type, "ModConflict");
+        assert_eq!(res.actions[0], FixAction::OpenModsFolder);
+    }
+
+    #[test]
+    fn test_rule_order_and_actions() {
+        let engine = LogDiagnosticEngine::new();
+        // A missing dependency is the cause even when a mixin failure follows it.
+        let log = "Mod 'Sodium' (sodium) 0.5.8 requires fabric-api, which is missing!\nMixin [a.mixins.json:B from mod a] FAILED during APPLY";
+        let res = engine.diagnose_structured(log, false);
+        assert_eq!(res.root_cause_type, "MissingFabricApi");
+        assert_eq!(res.actions[0], FixAction::InstallDependency { name: "fabric-api".into() });
+
+        let java = "UnsupportedClassVersionError: x (class file version 65.0), this version of the Java Runtime only recognizes class file versions up to 61.0";
+        assert_eq!(engine.diagnose_structured(java, false).actions[0], FixAction::SwitchJava { major: 21 });
+        assert_eq!(java_major_of("52.0"), Some(8));
+        assert_eq!(java_major_of("junk"), None);
+
+        let oom = "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space";
+        assert_eq!(engine.diagnose_structured(oom, false).actions[0], FixAction::RaiseMemory { max_mb: 4096 });
+
+        // An unrecognised crash still gets retry and copy; a clean log gets nothing.
+        let unknown = engine.diagnose_structured("Exception in thread \"main\" java.lang.Foo", false);
+        assert_eq!(unknown.actions, vec![FixAction::Retry, FixAction::CopyLog]);
+        assert!(engine.diagnose_structured("[12:00:00] [main/INFO]: ok", false).actions.is_empty());
+    }
+
+    #[test]
+    fn test_actions_serialize_for_the_frontend() {
+        let json = serde_json::to_string(&vec![FixAction::SwitchJava { major: 21 }, FixAction::RaiseMemory { max_mb: 4096 }, FixAction::OpenDriverHelp]).unwrap();
+        assert_eq!(json, r#"[{"type":"switchJava","major":21},{"type":"raiseMemory","maxMb":4096},{"type":"openDriverHelp"}]"#);
     }
 
     #[test]

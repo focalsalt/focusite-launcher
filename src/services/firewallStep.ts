@@ -8,8 +8,8 @@ import { isDesktop } from "./transport";
 const LINUX_HINT_HIDDEN = "focusite_firewall_hint_hidden";
 
 /**
- * Before entering a party: Windows offers to add the firewall rule, Linux shows which ports to allow.
- * macOS has no step yet (the system asks for itself; revisit once the app is signed).
+ * Before entering a party: Linux shows which ports to allow. Windows and macOS have no step of ours: the system
+ * shows its own firewall prompt when the app first opens its ports (macOS: revisit once the app is signed).
  * Declining never stops the party from starting.
  */
 async function firewallStep(): Promise<void> {
@@ -17,10 +17,7 @@ async function firewallStep(): Promise<void> {
   const t = dictionaries[currentLanguage()].party;
   try {
     const advice = await p2pService.firewallAdvice();
-    if (advice === "windows") {
-      const add = await ask(t.firewallWindowsBody, { title: t.firewallTitle, kind: "warning", okLabel: t.firewallAddRule, cancelLabel: t.firewallSkip });
-      if (add) await p2pService.firewallSetup();
-    } else if (advice === "linux" && localStorage.getItem(LINUX_HINT_HIDDEN) !== "1") {
+    if (advice === "linux" && localStorage.getItem(LINUX_HINT_HIDDEN) !== "1") {
       const hide = await ask(t.firewallLinuxBody, { title: t.firewallTitle, kind: "info", okLabel: t.firewallLinuxHide, cancelLabel: t.firewallLinuxOk });
       if (hide) localStorage.setItem(LINUX_HINT_HIDDEN, "1");
     }

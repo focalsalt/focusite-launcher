@@ -151,6 +151,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // The first-run tour already asked for location; the setting it saved stands in for WebView2's own prompt
+        // (dev and release alike). Everything else keeps the platform default.
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            let opted_in = commands::settings::load_settings_from_disk().location_enabled == Some(true);
+            if kind == PermissionKind::Geolocation && webview.label() == "main" && opted_in {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Default
+            }
+        })
         .setup(|app| {
             commands::settings::allow_asset_dirs(app.handle());
             fs_watch::start(app.handle().clone());
@@ -343,9 +354,7 @@ pub fn run() {
             commands::p2p::p2p_join_with_offer,
             commands::p2p::p2p_serve_file,
             commands::p2p::p2p_fetch_file,
-            commands::p2p::p2p_firewall_status,
             commands::p2p::p2p_firewall_advice,
-            commands::p2p::p2p_firewall_setup,
             commands::modpack::import_modpack,
             commands::modpack::import_modrinth_modpack,
             commands::modpack::rescan_instance_missing_mods,
@@ -376,6 +385,7 @@ pub fn run() {
             commands::server::save_instance_servers_cmd,
             commands::server::ping_server_cmd,
             commands::launch::list_system_javas,
+            commands::launch::get_system_memory_mb,
             commands::launch::launch_instance,
             commands::launch::kill_instance,
             commands::launch::get_instance_running_status,

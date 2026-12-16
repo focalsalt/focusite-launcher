@@ -226,6 +226,9 @@ export const instanceService = {
   /** Scans and returns detected system Java environments. */
   listSystemJavas: () => call<JavaInstallationDto[]>("list_system_javas"),
 
+  /** Installed RAM in MB. */
+  getSystemMemoryMb: () => call<number>("get_system_memory_mb"),
+
   /** Launches Minecraft for the instance, returning the process PID. Quick Play opens a world or server directly. */
   launchInstance: (
     instanceId: string,
