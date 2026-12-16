@@ -282,6 +282,7 @@ impl Downloader {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_download(
         &self,
         client: &reqwest::Client,

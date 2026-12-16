@@ -392,12 +392,15 @@ mod tests {
         let cp_idx = args.iter().position(|a| a == "-cp").expect("-cp argument missing");
         let cp_val = &args[cp_idx + 1];
         let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
-        let entries: Vec<&str> = cp_val.split(sep).collect();
-        assert_eq!(entries.len(), 4);
-        assert_eq!(entries[0], "C:/mods/forge-1.5.2.jar");
-        assert_eq!(entries[1], "C:/versions/1.5.2/1.5.2.jar");
-        assert_eq!(entries[2], "C:/bin/lwjgl.jar");
-        assert_eq!(entries[3], "C:/bin/lwjgl_util.jar");
+        // Compare the whole string: the test paths contain ':' (drive letters), so splitting on it breaks off Windows.
+        let expected = [
+            "C:/mods/forge-1.5.2.jar",
+            "C:/versions/1.5.2/1.5.2.jar",
+            "C:/bin/lwjgl.jar",
+            "C:/bin/lwjgl_util.jar",
+        ]
+        .join(sep);
+        assert_eq!(cp_val, &expected);
 
         // Verify main class and gameDir
         assert!(args.contains(&"net.minecraft.client.Minecraft".to_string()));

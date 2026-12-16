@@ -272,10 +272,8 @@ class PartyService {
         if (this.socket !== socket) return;
         this.socket = null;
         this.set(IDLE);
+        // The party is gone (kicked, server restart, network drop): back to idle, where the user creates or joins one.
         if (event.code === 4003) this.onKicked();
-        // The party is gone (server restart, network drop): build a new one right away. If that cannot
-        // connect either, create() switches to the offline state and keeps retrying.
-        else if (this.isConfigured) void this.create();
       };
       socket.onerror = () => undefined; // onclose follows and carries the outcome
     });

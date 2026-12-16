@@ -703,9 +703,13 @@ async fn ensure_java(
 
             let comp_dir = runtime_dir.join(component);
             let mut jre_tasks = Vec::new();
+            let mut executables = Vec::new();
 
-            for (rel_path, url, sha1, size) in jre_items {
+            for (rel_path, url, sha1, size, executable) in jre_items {
                 let dest = super::modpack::safe_rel_target(&comp_dir, &rel_path)?;
+                if executable {
+                    executables.push(dest.clone());
+                }
                 if !dest.is_file() {
                     let target_url = MirrorManager::rewrite_url(&url, provider);
                     jre_tasks.push(DownloadTask {
@@ -723,6 +727,18 @@ async fn ensure_java(
                     .await
                     .map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?;
             }
+
+            // A download is not executable by default; the Mojang list marks which files must be (bin/java, ...).
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                for path in &executables {
+                    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                        .map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?;
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = executables;
 
             resolve_or_locate_java(required_major, None)
                 .map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?

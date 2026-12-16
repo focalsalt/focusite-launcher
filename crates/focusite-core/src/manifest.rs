@@ -348,18 +348,12 @@ impl VersionManifest {
         }
 
         // Combine libraries: child libraries should take precedence and be prepended or deduplicated
+        // Only the child decides what is replaced. Comparing against the growing list as well would drop the parent's own
+        // per-platform natives (`org.lwjgl:lwjgl:3.4.3:natives-windows` shares group and artifact with the base jar).
+        let prefix = |name: &str| name.split(':').take(2).collect::<Vec<_>>().join(":");
+        let child_prefixes: std::collections::HashSet<String> = self.libraries.iter().map(|l| prefix(&l.name)).collect();
         let mut combined_libs = self.libraries.clone();
-        for p_lib in &parent.libraries {
-            let p_name = &p_lib.name;
-            let p_prefix = p_name.split(':').take(2).collect::<Vec<_>>().join(":");
-            let exists_in_child = combined_libs.iter().any(|c_lib| {
-                let c_prefix = c_lib.name.split(':').take(2).collect::<Vec<_>>().join(":");
-                c_prefix == p_prefix
-            });
-            if !exists_in_child {
-                combined_libs.push(p_lib.clone());
-            }
-        }
+        combined_libs.extend(parent.libraries.iter().filter(|p| !child_prefixes.contains(&prefix(&p.name))).cloned());
         merged.libraries = combined_libs;
 
         // Merge arguments
@@ -962,6 +956,24 @@ mod tests {
         let jvm = &merged.arguments.unwrap().jvm;
         assert_eq!(jvm.len(), 5);
         assert!(matches!(&jvm[3], ArgumentEntry::Simple(s) if s == "-p"));
+    }
+
+    /// Since 1.19 the natives are separate library entries sharing group and artifact with the base jar; a Fabric
+    /// instance of 26.3 lost all of them, so LWJGL could not find lwjgl.dll.
+    #[test]
+    fn merge_parent_keeps_the_parents_native_libraries() {
+        let parent: VersionManifest = serde_json::from_str(r#"{"id":"26.3","type":"release","mainClass":"m","libraries":[
+            {"name":"org.lwjgl:lwjgl:3.4.3"},
+            {"name":"org.lwjgl:lwjgl:3.4.3:natives-windows"},
+            {"name":"org.lwjgl:lwjgl:3.4.3:natives-linux"},
+            {"name":"org.lwjgl:lwjgl-stb:3.4.3"},
+            {"name":"org.lwjgl:lwjgl-stb:3.4.3:natives-windows"}]}"#).unwrap();
+        let child: VersionManifest = serde_json::from_str(r#"{"id":"fabric","inheritsFrom":"26.3","type":"release","mainClass":"m",
+            "libraries":[{"name":"net.fabricmc:fabric-loader:0.19.5"}]}"#).unwrap();
+        let names: Vec<_> = child.merge_parent(&parent).libraries.into_iter().map(|l| l.name).collect();
+        assert_eq!(names.len(), 6, "{names:?}");
+        assert!(names.contains(&"org.lwjgl:lwjgl:3.4.3:natives-windows".to_string()));
+        assert!(names.contains(&"org.lwjgl:lwjgl-stb:3.4.3:natives-windows".to_string()));
     }
 
     #[test]

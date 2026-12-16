@@ -1,6 +1,7 @@
 //! Focusite Auth: Microsoft OAuth 2.0 PKCE, Xbox Live token exchange, and offline entitlement gate.
 
 pub mod dpapi;
+mod file_store;
 pub mod friends;
 pub mod keyring_store;
 pub mod oauth;
@@ -28,8 +29,8 @@ pub enum AuthError {
     #[error("Offline play forbidden: no cached valid Microsoft credentials found")]
     OfflineForbidden,
 
-    #[error("Keyring credential store error: {0}")]
-    KeyringError(String),
+    #[error("Credential store error: {0}")]
+    CredentialError(String),
 }
 
 impl AuthError {
@@ -68,10 +69,10 @@ mod tests {
             "Offline play forbidden: no cached valid Microsoft credentials found"
         );
 
-        let keyring_err = AuthError::KeyringError("Access denied".into());
+        let credential_err = AuthError::CredentialError("Access denied".into());
         assert_eq!(
-            keyring_err.to_string(),
-            "Keyring credential store error: Access denied"
+            credential_err.to_string(),
+            "Credential store error: Access denied"
         );
     }
 }
