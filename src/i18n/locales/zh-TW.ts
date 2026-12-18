@@ -1140,7 +1140,6 @@ export const zhTW = {
   errorText: {
     generic: "發生問題，請稍後再試",
     retryHint: "請再試一次；仍然失敗，請到日誌查看原因。",
-    advicePattern: "請|重試|再試",
     network: "無法連線，請檢查網路後再試",
     timeout: "連線逾時，請稍後再試",
     permission: "沒有權限存取檔案，請確認資料夾可寫入",
@@ -1344,7 +1343,6 @@ export const zhTW = {
     E_IMAGE_OPEN_FAILED: "無法開啟圖片檔案",
     E_IMAGE_DECODE_FAILED: "無法解碼圖片",
     E_ICON_SAVE_FAILED: "無法儲存實例圖示",
-    E_ICON_TOO_LARGE: "圖示檔案過大",
     E_MOD_NOT_FOUND: "模組檔案不存在",
     E_UPDATE_CHECK_FAILED: "無法檢查模組更新，請確認網路後重試",
     E_MOD_UPDATE_FAILED: "更新模組失敗，原本的檔案沒有被更動",
