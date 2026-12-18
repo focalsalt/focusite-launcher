@@ -1142,7 +1142,6 @@ export const enUS: I18nDictionary = {
   errorText: {
     generic: "Something went wrong. Please try again.",
     retryHint: "Try again; if it still fails, check the log for the cause.",
-    advicePattern: "\\b(try|check|again|pick|choose|press|restart|reinstall|make sure|ask|use plain)\\b",
     network: "Can't connect. Check your network and try again.",
     timeout: "The connection timed out. Try again later.",
     permission: "No permission to access the files. Make sure the folder is writable.",
@@ -1346,7 +1345,6 @@ export const enUS: I18nDictionary = {
     E_IMAGE_OPEN_FAILED: "Couldn't open the image",
     E_IMAGE_DECODE_FAILED: "Couldn't decode the image",
     E_ICON_SAVE_FAILED: "Couldn't save the instance icon",
-    E_ICON_TOO_LARGE: "The icon file is too large.",
     E_MOD_NOT_FOUND: "The mod file doesn't exist",
     E_UPDATE_CHECK_FAILED: "Couldn't check for mod updates. Check your network and try again.",
     E_MOD_UPDATE_FAILED: "Couldn't update the mod. The original file was not changed.",
