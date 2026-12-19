@@ -137,8 +137,7 @@ pub fn inspect_java_binary(path: &Path) -> Option<JavaInstallation> {
         "Java".to_string()
     };
 
-    let path_str = path.to_string_lossy();
-    let is_managed = path_str.contains("focusite_launcher") && path_str.contains("runtime");
+    let is_managed = path.starts_with(crate::app_data_path().join("runtime"));
 
     Some(JavaInstallation {
         path: path.to_path_buf(),

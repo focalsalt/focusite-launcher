@@ -30,6 +30,8 @@ interface CreateInstanceDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onCreated: (newInstance: MinecraftInstance) => void;
+  /** Folder id of an existing folder without a config: sets that folder up instead of creating a new one. */
+  adoptFolder?: string;
 }
 
 const LOADERS: readonly LoaderType[] = [
@@ -41,15 +43,20 @@ const LOADERS: readonly LoaderType[] = [
   "Custom",
 ];
 
+// setup_instance supports neither a custom loader jar, an icon nor a description.
+const ADOPT_LOADERS = LOADERS.filter((l) => l !== "Custom");
+
 export { isVersionOlderThan125 };
 
 export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
   isOpen,
   onClose,
   onCreated,
+  adoptFolder,
 }) => {
   const { t } = useI18n();
-  const [instanceName, setInstanceName] = useState<string>("");
+  const adopting = adoptFolder !== undefined;
+  const [instanceName, setInstanceName] = useState<string>(adoptFolder ?? "");
   const [description, setDescription] = useState<string>("");
   const [selectedVersion, setSelectedVersion] = useState<string>("");
   const [selectedLoader, setSelectedLoader] = useState<LoaderType>("Vanilla");
@@ -82,10 +89,11 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
   // Default to the latest release once the manifest arrives.
   useEffect(() => {
     const latest = manifest?.latest?.release;
-    if (!latest) return;
+    // Adopting someone else's folder: a guessed version would start its worlds and mods on the wrong one.
+    if (!latest || adopting) return;
     setSelectedVersion(latest);
     setInstanceName(`Minecraft ${latest}`);
-  }, [manifest]);
+  }, [manifest, adopting]);
 
   const handleIconChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -178,6 +186,27 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
       return;
     }
 
+    if (adopting) {
+      setIsSubmitting(true);
+      try {
+        onCreated(
+          await instanceService.setupInstance({
+            instanceId: adoptFolder,
+            name: instanceName.trim(),
+            version: selectedVersion,
+            loader: selectedLoader,
+            loaderVersion: selectedLoader !== "Vanilla" ? loaderVersion : undefined,
+          }),
+        );
+        onClose();
+      } catch (err: unknown) {
+        setErrorMessage(toUserMessage(err));
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (selectedLoader === "Custom" && !customJar) {
       setErrorMessage(t.create.customJarRequired);
       return;
@@ -243,22 +272,22 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
               </div>
               <div>
                 <DialogTitle className="text-base font-bold text-slate-100">
-                  {t.create.title}
+                  {adopting ? t.create.adoptTitle : t.create.title}
                 </DialogTitle>
-                <DialogDescription className="sr-only">
-                  {t.create.dirHint}
+                <DialogDescription className={adopting ? "text-xs text-slate-400" : "sr-only"}>
+                  {adopting ? t.create.adoptDesc : t.create.dirHint}
                 </DialogDescription>
               </div>
             </div>
           </DialogHeader>
 
           {/* 2. 兩欄式恆定佈局主體 (完全移除內部 Scroll Area，恆定固定高度確保 0px 位移) */}
-          <div className="h-[360px] p-6 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch shrink-0">
+          <div className={cn("h-[360px] p-6 grid grid-cols-1 gap-6 items-stretch shrink-0", !adopting && "md:grid-cols-2")}>
             {/* === 左側欄位：圖示（跨名稱＋模組平台兩列）→ 遊戲版本 → 平台版本 === */}
             <div className="flex flex-col h-full space-y-3">
               <VersionLoaderFields
                 isOpen={isOpen}
-                loaders={LOADERS}
+                loaders={adopting ? ADOPT_LOADERS : LOADERS}
                 manifest={manifest}
                 isLoadingVersions={isLoadingVersions}
                 version={selectedVersion}
@@ -267,7 +296,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
                 onLoaderChange={setSelectedLoader}
                 loaderVersion={loaderVersion}
                 onLoaderVersionChange={setLoaderVersion}
-                iconSlot={
+                iconSlot={adopting ? undefined :
                   <div className="relative group w-24 shrink-0 self-stretch">
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -384,7 +413,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
             </div>
 
             {/* === 右側欄位：實例描述（填滿高度） === */}
-            <div className="flex flex-col h-full space-y-1 min-h-0">
+            {!adopting && <div className="flex flex-col h-full space-y-1 min-h-0">
               <label htmlFor="create-description" className="font-semibold text-xs text-slate-300">{t.create.descLabel}</label>
               <textarea id="create-description"
                 value={description}
@@ -392,7 +421,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
                 placeholder={t.create.descPlaceholder}
                 className="w-full flex-1 min-h-0 rounded-xl border border-white/10 bg-black/40 p-3 text-xs text-slate-100 placeholder:text-slate-400 shadow-sm transition-colors resize-none"
               />
-            </div>
+            </div>}
           </div>
 
           {/* 4. 底部固定動作列 */}
@@ -410,7 +439,11 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
             <Button
               size="sm"
               type="submit"
-              disabled={isSubmitting || (selectedLoader !== "Custom" && !selectedVersion)}
+              disabled={
+                isSubmitting ||
+                (selectedLoader !== "Custom" && !selectedVersion) ||
+                (adopting && selectedLoader !== "Vanilla" && !loaderVersion)
+              }
               className="gap-1.5 bg-brand hover:bg-brand-hover text-on-solid font-semibold text-xs px-4"
             >
               {isSubmitting ? (
@@ -419,7 +452,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
                   <span>{t.create.writing}</span>
                 </>
               ) : (
-                <span>{t.create.confirm}</span>
+                <span>{adopting ? t.create.adoptConfirm : t.create.confirm}</span>
               )}
             </Button>
           </DialogFooter>

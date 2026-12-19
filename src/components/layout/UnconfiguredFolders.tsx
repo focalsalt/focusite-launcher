@@ -1,13 +1,13 @@
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { InstanceSetupPanel } from "@/components/instance/InstanceSetupPanel";
 import { instanceService, type UnconfiguredFolder } from "@/services/instanceService";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useI18n } from "@/i18n";
+import { useExitMount, useLastValue } from "@/lib/useExitMount";
 import type { MinecraftInstance } from "@/types/navigation";
 
 interface UnconfiguredFoldersProps {
@@ -19,6 +19,10 @@ interface UnconfiguredFoldersProps {
 
 type Folder = UnconfiguredFolder;
 
+const CreateInstanceDialog = lazy(() =>
+  import("@/components/instance/CreateInstanceDialog").then((m) => ({ default: m.CreateInstanceDialog })),
+);
+
 /**
  * Warning button for folders in the instances directory that have no config of ours. The dialog sets a folder
  * up as an instance or puts it on the ignore list. Renders nothing while there are no such folders.
@@ -27,6 +31,8 @@ export const UnconfiguredFolders: React.FC<UnconfiguredFoldersProps> = ({ folder
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [setupId, setSetupId] = useState<string | null>(null);
+  const setupMounted = useExitMount(setupId !== null);
+  const adoptId = useLastValue(setupId);
 
   const setIgnored = async (id: string, ignored: boolean) => {
     try {
@@ -67,16 +73,21 @@ export const UnconfiguredFolders: React.FC<UnconfiguredFoldersProps> = ({ folder
         <TooltipContent side="top">{t.shell.unconfiguredFolders}</TooltipContent>
       </Tooltip>
 
-      <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setSetupId(null); }}>
-        <DialogContent onClose={() => { setOpen(false); setSetupId(null); }} className="max-w-xl">
-          {setupId ? (
-            <InstanceSetupPanel
-              instance={{ id: setupId, name: setupId, version: "", loader: "Vanilla", modCount: 0 }}
-              onDone={handleSetUp}
-              onBack={() => setSetupId(null)}
-            />
-          ) : (
-            <>
+      {setupMounted && adoptId && (
+        <Suspense fallback={null}>
+          <CreateInstanceDialog
+            key={adoptId}
+            isOpen={setupId !== null}
+            adoptFolder={adoptId}
+            onClose={() => setSetupId(null)}
+            onCreated={handleSetUp}
+          />
+        </Suspense>
+      )}
+
+      <Dialog open={open && setupId === null} onOpenChange={setOpen}>
+        <DialogContent onClose={() => setOpen(false)} className="max-w-xl">
+          <>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <AlertTriangle className="h-4 w-4 text-warning-400" />
@@ -96,6 +107,7 @@ export const UnconfiguredFolders: React.FC<UnconfiguredFoldersProps> = ({ folder
                       type="button"
                       size="sm"
                       className="bg-brand text-xs font-semibold text-on-solid hover:bg-brand-hover"
+                      disabled={!f.valid}
                       onClick={() => setSetupId(f.id)}
                     >
                       {t.shell.unconfiguredRecreate}
@@ -118,20 +130,26 @@ export const UnconfiguredFolders: React.FC<UnconfiguredFoldersProps> = ({ folder
                 </div>
               )}
             </>
-          )}
         </DialogContent>
       </Dialog>
     </>
   );
 };
 
-const FolderList: React.FC<{ folders: Folder[]; actions: (folder: Folder) => React.ReactNode }> = ({ folders, actions }) => (
+const FolderList: React.FC<{ folders: Folder[]; actions: (folder: Folder) => React.ReactNode }> = ({ folders, actions }) => {
+  const { t } = useI18n();
+  return (
   <ul className="space-y-1.5">
     {folders.map((f) => (
       <li key={f.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-        <span className="min-w-0 truncate text-xs text-slate-200" title={f.id}>{f.id}</span>
+        <div className="min-w-0">
+          <div className="truncate text-xs text-slate-200" title={f.id}>{f.id}</div>
+          {/* Visible text: a disabled Button takes no pointer events, so a title would never show. */}
+          {!f.valid && <p className="text-2xs leading-relaxed text-warning-400">{t.shell.unconfiguredInvalidName}</p>}
+        </div>
         <div className="flex shrink-0 items-center gap-2">{actions(f)}</div>
       </li>
     ))}
   </ul>
-);
+  );
+};

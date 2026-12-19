@@ -143,7 +143,7 @@ pub async fn read_instance_log_file(instance_id: String, kind: String, name: Str
 pub async fn open_instance_log_window(app: AppHandle, instance_id: String) -> Result<(), String> {
     let dir = instance_root(&instance_id)?;
     let name = read_instance_config(&dir).map(|c| c.name).unwrap_or_else(|_| instance_id.clone());
-    super::launch::ensure_or_create_log_window(&app, &instance_id, &name).map(|_| ())
+    super::console::ensure_or_create_log_window(&app, &instance_id, &name).map(|_| ())
 }
 
 #[cfg(test)]

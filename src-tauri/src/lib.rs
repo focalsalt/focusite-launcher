@@ -196,7 +196,7 @@ pub fn run() {
                             }
                         }
                         "quit" => {
-                            if commands::launch::has_running_instances() {
+                            if commands::process_registry::has_running_instances() {
                                 if let Some(window) = app.get_webview_window("main") {
                                     let _ = window.show();
                                     let _ = window.as_ref().show();
@@ -263,7 +263,7 @@ pub fn run() {
                     clamp_main_window_min_size(window);
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    if commands::launch::has_running_instances() {
+                    if commands::process_registry::has_running_instances() {
                         // Prevent closing, hide window to tray instead
                         api.prevent_close();
                         let _ = window.hide();
@@ -387,10 +387,10 @@ pub fn run() {
             commands::launch::list_system_javas,
             commands::launch::get_system_memory_mb,
             commands::launch::launch_instance,
-            commands::launch::kill_instance,
-            commands::launch::get_instance_running_status,
-            commands::launch::get_running_instances,
-            commands::launch::get_instance_log_buffer,
+            commands::process_registry::kill_instance,
+            commands::process_registry::get_instance_running_status,
+            commands::process_registry::get_running_instances,
+            commands::console::get_instance_log_buffer,
             commands::logs::list_instance_log_files,
             commands::import_support::cancel_job,
             commands::modpack::inspect_modpack_file,

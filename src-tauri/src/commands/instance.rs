@@ -395,6 +395,8 @@ pub struct UnconfiguredFolderDto {
     /// The raw folder name; it may not be a valid instance id (trailing dot, ...), so it is never joined to a path here.
     pub id: String,
     pub ignored: bool,
+    /// Whether `id` passes `validate_instance_id`; false means setting it up is bound to fail. The one rule source.
+    pub valid: bool,
 }
 
 fn ignore_path() -> PathBuf {
@@ -448,7 +450,7 @@ fn list_unconfigured_blocking() -> Result<Vec<UnconfiguredFolderDto>, String> {
     }
     Ok(names
         .into_iter()
-        .map(|id| UnconfiguredFolderDto { ignored: kept.contains(&id), id })
+        .map(|id| UnconfiguredFolderDto { ignored: kept.contains(&id), valid: validate_safe_id(&id).is_ok(), id })
         .collect())
 }
 
@@ -673,6 +675,8 @@ pub fn setup_instance(
     if version.trim().is_empty() {
         return Err("E_VERSION_REQUIRED".into());
     }
+    // Same check as `create_instance`, before anything is written.
+    check_version_fields(version.trim(), &loader, loader_version.as_deref())?;
     let name = if name.trim().is_empty() { instance_id.clone() } else { name.trim().to_string() };
 
     let game_dir = inst_dir.join("minecraft");
@@ -916,10 +920,10 @@ pub async fn delete_instance(app_handle: AppHandle, id: String) -> Result<(), St
     validate_safe_id(&id)?;
     let _lease = acquire_lease(&id, Purpose::Other("delete"))?;
 
-    super::launch::clear_instance_log(&id);
+    super::console::clear_instance_log(&id);
 
     // Destroy associated log window and any workshop subwindows
-    let log_label = super::launch::get_instance_log_window_label(&id);
+    let log_label = super::console::get_instance_log_window_label(&id);
     if let Some(win) = app_handle.get_webview_window(&log_label) {
         let _ = win.destroy();
     }
@@ -1664,4 +1668,53 @@ mod duplicate_tests {
         assert_eq!((none.min_memory_mb, none.max_memory_mb), (default_min_memory(), default_max_memory()));
     }
 
+}
+
+#[cfg(test)]
+mod adopt_guard_tests {
+    use super::*;
+
+    /// `setup_instance` needs the real instances folder, so the guard is tested on `check_version_fields` plus its call order.
+    #[test]
+    fn version_fields_reject_traversal_and_device_names() {
+        for (v, l, lv) in [
+            ("1.21.4", "..", None),
+            ("NUL", "Vanilla", None),
+            ("nul.txt", "Vanilla", None),
+            ("1.21.4", "Fabric", Some("..")),
+            ("1.21.4", "Fabric", Some("CON")),
+            ("1.21.4 ", "Fabric", None),
+            ("1.21.4", "Fabric", Some("")),
+        ] {
+            assert_eq!(check_version_fields(v, l, lv), Err("E_VERSION_UNSAFE_CHAR".to_string()), "{v} {l} {lv:?}");
+        }
+        // setup_instance trims the version before checking it.
+        assert!(check_version_fields(" 1.21.4 ".trim(), "Fabric", Some("0.16.9")).is_ok());
+    }
+
+    #[test]
+    fn setup_instance_checks_fields_before_writing_anything() {
+        let src = include_str!("instance.rs");
+        let start = src.find(concat!("pub fn setup_", "instance(")).unwrap();
+        let body = &src[start..];
+        let check = body.find(concat!("check_version_fields(version.", "trim(), &loader, loader_version.as_deref())?")).expect("guard call missing");
+        let first_write = [concat!("create_dir_", "all("), concat!("write_instance_", "config(")]
+            .iter()
+            .map(|w| body.find(w).unwrap())
+            .min()
+            .unwrap();
+        assert!(check < first_write, "version check must run before any file is created");
+    }
+
+    #[test]
+    fn unconfigured_folder_valid_flag_uses_validate_safe_id() {
+        for bad in ["con", "CON", "NUL", "nul", "conın$", "..", "a..b", "trail.", "a:b", ""] {
+            assert!(validate_safe_id(bad).is_err(), "{bad:?} must be invalid");
+        }
+        for ok in ["Survival", "My World (2)", "冒險生存", "ı"] {
+            assert!(validate_safe_id(ok).is_ok(), "{ok:?} must be valid");
+        }
+        let src = include_str!("instance.rs");
+        assert!(src.contains(concat!("valid: validate_safe_id(&id)", ".is_ok()")), "dto.valid must come from validate_safe_id");
+    }
 }

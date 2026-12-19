@@ -141,12 +141,12 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   const groupedInstances = useMemo(() => {
     const groups: Record<string, MinecraftInstance[]> = {};
     for (const inst of filtered) {
-      const g = inst.group?.trim() || t.instances.ungrouped;
+      const g = inst.group?.trim() ?? ""; // "" = ungrouped; the label is translated at render so the key survives a language switch
       if (!groups[g]) groups[g] = [];
       groups[g].push(inst);
     }
     return groups;
-  }, [filtered, t]);
+  }, [filtered]);
 
   return (
     <motion.div
@@ -199,7 +199,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                     <div className="flex items-center gap-2">
                       <Folder className="w-4 h-4 text-brand-light" />
                       <span className="text-xs font-bold text-white tracking-wide">
-                        {groupName}
+                        {groupName || t.instances.ungrouped}
                       </span>
                       <Badge variant="outline" className="text-3xs py-0 px-1.5 border-white/10 text-slate-400">
                         {groupItems.length}

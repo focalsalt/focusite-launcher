@@ -228,7 +228,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                         onClick={() => !opt.already_installed && toggleOptional(opt.version_id)}
                         className={cn(
                           "flex items-center justify-between p-2.5 rounded-lg border text-sm cursor-pointer transition-colors",
-                          opt.already_installed ? "bg-white/[0.02] border-white/5 opacity-60" : isChecked ? "bg-brand/10 border-brand/30" : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04]",
+                          opt.already_installed ? "bg-white/[0.02] border-white/5 opacity-60 cursor-default" : isChecked ? "bg-brand/10 border-brand/30" : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04]",
                         )}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">

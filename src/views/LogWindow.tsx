@@ -68,14 +68,14 @@ function rowKey(log: InstanceLogEvent) {
  * shortcut: all rows stay in the DOM, add a virtualizer if 10k lines still stutter.
  */
 const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogEvent; withMeta: boolean }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   let streamColor = "text-slate-300";
   let tagColor = "text-slate-400 border-slate-700 bg-slate-800/40";
 
   if (log.stream === "system") {
     streamColor = "text-success-400 font-semibold";
     tagColor = "text-success-400 border-success-500/30 bg-success-500/10";
-  } else if (log.stream === "stderr") {
+  } else if (log.stream === "stderr" || log.stream === "error") {
     streamColor = "text-danger-400";
     tagColor = "text-danger-400 border-danger-500/30 bg-danger-500/10";
   }
@@ -92,7 +92,9 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
           </span>
         </>
       )}
-      <span data-log-text className={cn("break-all whitespace-pre-wrap", streamColor)}>{log.line}</span>
+      <span data-log-text className={cn("break-all whitespace-pre-wrap", streamColor)}>
+        {log.stream === "error" ? t.logWin.launchFailedLine(toUserMessage(log.line)) : log.line}
+      </span>
     </div>
   );
 });
@@ -411,7 +413,7 @@ export const LogWindow: React.FC = () => {
     const needle = filterText.toLowerCase();
     return shownLogs.filter(
       (log) =>
-        (streamFilter === "all" || log.stream === streamFilter) &&
+        (streamFilter === "all" || log.stream === streamFilter || (streamFilter === "stderr" && log.stream === "error")) &&
         (!needle || log.line.toLowerCase().includes(needle))
     );
   }, [shownLogs, streamFilter, filterText]);
@@ -466,10 +468,16 @@ export const LogWindow: React.FC = () => {
               {t.logWin.starting}
             </Badge>
           )}
-          {status === "stopped" && (
+          {status === "stopped" && exitCode === null && (
+            <Badge className="bg-danger-500/20 border-danger-500/40 text-danger-400 gap-1.5 py-0.5 px-2">
+              <AlertTriangle className="h-3 w-3" />
+              {t.logWin.launchFailed}
+            </Badge>
+          )}
+          {status === "stopped" && exitCode !== null && (
             <Badge className="bg-slate-500/20 border-slate-500/40 text-slate-300 gap-1.5 py-0.5 px-2">
               <CheckCircle2 className="h-3 w-3" />
-              {t.logWin.stopped(exitCode ?? 0)}
+              {t.logWin.stopped(exitCode)}
             </Badge>
           )}
           {status === "crashed" && (

@@ -30,6 +30,7 @@ pub fn copy_dir_all(src: &std::path::Path, dst: &std::path::Path, skip_links: bo
 }
 
 pub mod auth;
+pub mod console;
 pub mod friends;
 pub mod import_support;
 pub mod diagnostic;
@@ -44,6 +45,7 @@ pub mod mod_side;
 pub mod modpack;
 pub mod news;
 pub mod p2p;
+pub mod process_registry;
 pub mod provisioning;
 pub mod server;
 pub mod settings;

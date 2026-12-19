@@ -16,3 +16,21 @@ test("a new diagnosis shows the card again", () => {
   const dismissed = diagnosisReducer(initialDiagnosis, { type: "dismiss" });
   assert.equal(diagnosisReducer(dismissed, { type: "started" }).dismissed, false);
 });
+
+test("a stop without an exit code after running is a failed launch with exitCode null", () => {
+  const running = processReducer(initialProcess, { type: "running", pid: 7 });
+  const stopped = processReducer(running, { type: "statusEvent", event: { status: "stopped" } });
+  assert.equal(stopped.exitCode, null);
+  assert.equal(stopped.status, "stopped");
+  // A previous crash code must not leak into the failed launch.
+  const crashed = processReducer(running, { type: "statusEvent", event: { status: "crashed", exit_code: 1, pid: 7 } });
+  const relaunch = processReducer(crashed, { type: "statusEvent", event: { status: "launching" } });
+  assert.equal(relaunch.exitCode, 1);
+  assert.equal(processReducer(relaunch, { type: "statusEvent", event: { status: "stopped" } }).exitCode, null);
+});
+
+test("a stop with exit code 0 keeps 0", () => {
+  const running = processReducer(initialProcess, { type: "running", pid: 7 });
+  const stopped = processReducer(running, { type: "statusEvent", event: { status: "stopped", exit_code: 0, pid: 7 } });
+  assert.deepEqual(stopped, { status: "stopped", activePid: null, exitCode: 0 });
+});
