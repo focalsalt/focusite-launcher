@@ -1,5 +1,5 @@
-//! Cross-language vectors: the same table lives in src/components/layout/unconfiguredFolderName.test.mjs,
-//! which checks the frontend isInvalidFolderName. Keep both tables identical.
+//! Table of names for `validate_instance_id`, the only rule source for instance folder names: the
+//! frontend keeps no copy and reads the backend's `valid` flag.
 use focusite_core::instance_path::validate_instance_id;
 
 fn vectors() -> Vec<(String, bool)> {
@@ -32,7 +32,7 @@ fn rust_matches_shared_vectors() {
     }
 }
 
-/// Known divergence: Rust trim() does not treat U+FEFF as whitespace, JS trim() does, so the frontend is stricter.
+/// Known limit: Rust trim() does not treat U+FEFF as whitespace, so a BOM-only name passes.
 #[test]
 fn bom_only_name_is_accepted_by_rust() {
     assert!(validate_instance_id("\u{feff}").is_ok());

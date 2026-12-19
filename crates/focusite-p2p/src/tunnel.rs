@@ -807,7 +807,7 @@ mod tests {
     async fn test_large_file_transfer_keeps_send_buffer_bounded() {
         let dir = std::env::temp_dir().join(format!("focusite-big-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let data: Vec<u8> = (0..64 * 1024 * 1024usize).map(|i| (i * 7 % 253) as u8).collect();
+        let data: Vec<u8> = (0..200 * 1024 * 1024usize).map(|i| (i * 7 % 253) as u8).collect();
         let src = dir.join("big.bin");
         std::fs::write(&src, &data).unwrap();
         let sha = sha1_hex(Sha1::digest(&data));
@@ -838,6 +838,50 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap().len(), data.len());
         let peak = peak.load(Ordering::Relaxed) as usize;
         assert!(peak < SEND_HIGH_WATER + 8 * CHUNK, "peak outstanding {peak}");
+
+        let (mut h, mut g) = (host.tunnel, guest.tunnel);
+        g.close().await;
+        h.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A receiver that drains slowly holds the sender back instead of letting data pile up, and nothing is lost.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_slow_receiver_holds_back_the_sender() {
+        let dir = std::env::temp_dir().join(format!("focusite-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        const SIZE: usize = 16 * 1024 * 1024;
+        let data: Vec<u8> = (0..SIZE).map(|i| (i * 7 % 253) as u8).collect();
+        let src = dir.join("slow.bin");
+        std::fs::write(&src, &data).unwrap();
+        let sha = sha1_hex(Sha1::digest(&data));
+
+        let (host, guest) = connected_pair().await;
+        host.tunnel.serve_files(HashMap::from([(sha.clone(), src)]));
+
+        // Stands in for fetch_file's receiver, so the test controls how fast frames are taken.
+        let (tx, mut rx) = mpsc::channel(1);
+        let id = 1;
+        guest.tunnel.shared.transfers.lock().unwrap().insert(id, tx);
+        guest.tunnel.shared.send(DataChannelFrame::new(id, FrameType::FileRequest, 0, sha.into_bytes())).await;
+
+        let mut next = async || tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+        assert_eq!(next().await.payload, (SIZE as u64).to_be_bytes());
+        let (mut got, mut peak) = (Vec::with_capacity(SIZE), 0);
+        let dc = host.tunnel.shared.channel().unwrap();
+        for frame in 0.. {
+            if got.len() >= SIZE {
+                break;
+            }
+            got.extend(next().await.payload);
+            if frame % 16 == 0 {
+                peak = peak.max(dc.outstanding_bytes().await.unwrap());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        assert_eq!(got, data);
+        // The lower bound shows the sender really was held back; without it a fast receiver would pass too.
+        assert!(peak > SEND_HIGH_WATER / 2 && peak < SEND_HIGH_WATER + 8 * CHUNK, "peak outstanding {peak}");
 
         let (mut h, mut g) = (host.tunnel, guest.tunnel);
         g.close().await;
