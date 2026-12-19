@@ -292,7 +292,7 @@ export const FriendsDrawer: React.FC<FriendsDrawerProps> = ({
                         disabled={busy}
                         onClick={() => void onAct({ kind: "remove", profileId: r.profileId })}
                         aria-label={t.party.decline}
-                        className={ICON_BUTTON}
+                        className={cn(ICON_BUTTON, "text-danger-300")}
                       >
                         <X className="h-4 w-4" />
                       </button>

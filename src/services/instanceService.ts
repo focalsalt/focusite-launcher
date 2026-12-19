@@ -60,7 +60,7 @@ export interface JavaInstallationDto {
 
 export interface InstanceLogEvent {
   instance_id: string;
-  stream: "stdout" | "stderr" | "system";
+  stream: "stdout" | "stderr" | "system" | "error";
   line: string;
   timestamp: number;
 }
@@ -121,6 +121,8 @@ export interface ServerPingResult {
 export interface UnconfiguredFolder {
   id: string;
   ignored: boolean;
+  /** False when the backend would refuse this folder name as an instance id. */
+  valid: boolean;
 }
 
 const { call } = transport;

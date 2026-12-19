@@ -2,12 +2,8 @@
 
 use super::ui_language::tr;
 use serde::{Deserialize, Serialize};
-use sha1::{Digest, Sha1};
 use std::path::{Path, PathBuf};
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use focusite_core::args::{strip_memory_jvm_args, strip_window_game_args, 
     build_classpath, build_launch_arguments, build_legacy_pre16_forge_arguments, LaunchContext,
     QuickPlayTarget,
@@ -16,81 +12,10 @@ use focusite_core::instance::{ModsTabMode, VersionCapabilities};
 use focusite_core::java::{scan_system_javas, JavaInstallation};
 use focusite_core::lease::{Lease, Purpose};
 use focusite_core::manifest::VersionManifest;
-use focusite_core::process::{terminate_process_tree, ProcessLauncher};
+use focusite_core::process::ProcessLauncher;
+use super::console;
+use super::process_registry::{self, RunningProcessInfo};
 use super::instance::{instance_root, validate_safe_id, InstanceDiskConfig};
-
-/// Active game processes mapped by instance ID -> RunningProcessInfo (PID, account ID, account name).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunningProcessInfo {
-    pub pid: u32,
-    pub instance_id: String,
-    #[serde(rename = "accountId", default, skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<String>,
-    #[serde(rename = "accountName", default, skip_serializing_if = "Option::is_none")]
-    pub account_name: Option<String>,
-}
-
-type RunningProcessMap = Arc<Mutex<HashMap<String, RunningProcessInfo>>>;
-type InstanceLogBufferMap = Arc<Mutex<HashMap<String, VecDeque<InstanceLogPayload>>>>;
-
-static RUNNING_PROCESSES: LazyLock<RunningProcessMap> =
-    LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
-
-/// Ring buffer storing up to 10,000 log events per instance.
-static LOG_BUFFERS: LazyLock<InstanceLogBufferMap> =
-    LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
-
-pub fn append_instance_log(payload: InstanceLogPayload) {
-    if let Ok(mut buffers) = LOG_BUFFERS.lock() {
-        let deque = buffers
-            .entry(payload.instance_id.clone())
-            .or_insert_with(VecDeque::new);
-        if deque.len() >= 10000 {
-            deque.pop_front();
-        }
-        deque.push_back(payload);
-    }
-}
-
-/// Drops the buffered console output of an instance.
-pub fn clear_instance_log(instance_id: &str) {
-    if let Ok(mut buffers) = LOG_BUFFERS.lock() {
-        buffers.remove(instance_id);
-    }
-}
-
-/// Checks if any game instance is currently running in the background.
-pub fn has_running_instances() -> bool {
-    RUNNING_PROCESSES.lock().map(|m| !m.is_empty()).unwrap_or(false)
-}
-
-/// Returns the count of actively running instances.
-pub fn running_instance_count() -> usize {
-    RUNNING_PROCESSES.lock().map(|m| m.len()).unwrap_or(0)
-}
-
-/// Forcefully terminates all running Minecraft instances and clears tracking.
-pub async fn kill_all_running_instances() -> Result<(), String> {
-    let pids: Vec<u32> = {
-        let mut map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        let pids = map.values().map(|p| p.pid).collect();
-        map.clear();
-        pids
-    };
-
-    for pid in pids {
-        let _ = terminate_process_tree(pid).await;
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InstanceLogPayload {
-    pub instance_id: String,
-    pub stream: String, // "stdout" | "stderr" | "system"
-    pub line: String,
-    pub timestamp: i64,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstanceStatusPayload {
@@ -115,84 +40,8 @@ pub fn get_system_memory_mb() -> u64 {
 }
 
 #[tauri::command]
-pub fn get_instance_running_status(instance_id: String) -> Result<Option<RunningProcessInfo>, String> {
-    validate_safe_id(&instance_id)?;
-    let map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-    Ok(map.get(&instance_id).cloned())
-}
-
-#[tauri::command]
-pub fn get_running_instances() -> Result<Vec<RunningProcessInfo>, String> {
-    let map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-    Ok(map.values().cloned().collect())
-}
-
-pub fn get_instance_log_window_label(instance_id: &str) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(instance_id.as_bytes());
-    let hash = format!("{:x}", hasher.finalize());
-    format!("log-window-{}", &hash[..12])
-}
-
-/// Dynamically creates or reveals the detached per-instance log window when needed (game launch, crash, or manual open).
-pub fn ensure_or_create_log_window(
-    app: &AppHandle,
-    instance_id: &str,
-    instance_name: &str,
-) -> Result<tauri::WebviewWindow, String> {
-    let win_label = get_instance_log_window_label(instance_id);
-    if let Some(existing) = app.get_webview_window(&win_label) {
-        let _ = existing.show();
-        let _ = existing.unminimize();
-        let _ = existing.set_focus();
-        return Ok(existing);
-    }
-
-    let encoded_id =
-        url::form_urlencoded::byte_serialize(instance_id.as_bytes()).collect::<String>();
-    let url_str = format!("index.html#/log-window?instanceId={}", encoded_id);
-
-    let builder = tauri::WebviewWindowBuilder::new(
-        app,
-        &win_label,
-        tauri::WebviewUrl::App(url_str.into()),
-    )
-    .title(tr!("Focusite 即時控制台 — {}", "Focusite Live Console — {}", instance_name))
-    .inner_size(1072.0, 603.0)
-    .min_inner_size(1072.0, 603.0)
-    .decorations(false)
-    .resizable(true)
-    // Created hidden: index.html ships the main window's boot screen, so LogWindow reveals the window
-    // itself once its first frame has painted.
-    .visible(false)
-    // Dark backdrop so the window is not white before the page has painted.
-    .background_color(tauri::window::Color(10, 15, 29, 255));
-
-    // Must match the main window exactly, otherwise WebView2 fails with HRESULT 0x8007139F.
-    #[cfg(windows)]
-    let builder = builder.additional_browser_args(crate::get_webview2_browser_arguments());
-
-    let win = builder
-    .build()
-    .map_err(super::ctx("E_CONSOLE_WINDOW_FAILED"))?;
-
-    Ok(win)
-}
-
-#[tauri::command]
-pub fn get_instance_log_buffer(instance_id: String) -> Result<Vec<InstanceLogPayload>, String> {
-    validate_safe_id(&instance_id)?;
-    if let Ok(buffers) = LOG_BUFFERS.lock() {
-        if let Some(deque) = buffers.get(&instance_id) {
-            return Ok(deque.iter().cloned().collect());
-        }
-    }
-    Ok(Vec::new())
-}
-
-#[tauri::command]
 pub async fn exit_app(app_handle: AppHandle) -> Result<(), String> {
-    let _ = kill_all_running_instances().await;
+    let _ = process_registry::kill_all_running_instances().await;
     for (label, window) in app_handle.webview_windows() {
         if label != "main" {
             let _ = window.destroy();
@@ -200,26 +49,6 @@ pub async fn exit_app(app_handle: AppHandle) -> Result<(), String> {
     }
     app_handle.exit(0);
     Ok(())
-}
-
-#[tauri::command]
-pub async fn kill_instance(instance_id: String) -> Result<(), String> {
-    validate_safe_id(&instance_id)?;
-    let pid_opt = {
-        let map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        map.get(&instance_id).map(|p| p.pid)
-    };
-
-    if let Some(pid) = pid_opt {
-        terminate_process_tree(pid)
-            .await
-            .map_err(|e| format!("E_KILL_FAILED: {}: {}", pid, e))?;
-        let mut map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        map.remove(&instance_id);
-        Ok(())
-    } else {
-        Err("E_NOT_RUNNING".into())
-    }
 }
 
 #[tauri::command]
@@ -236,6 +65,9 @@ pub async fn launch_instance(
     // One lease per instance, held until the game exits: a second Play, or an edit meanwhile, is refused.
     let lease = super::instance::acquire_lease(&instance_id, Purpose::Launching)?;
 
+    // Fresh console buffer per launch; after the lease so a refused Play never wipes a running game's log.
+    console::clear_instance_log(&instance_id);
+
     // The refusal above leaves the other holder untouched; every failure from here on ends this launch.
     let result = start_instance(
         app_handle.clone(),
@@ -247,7 +79,9 @@ pub async fn launch_instance(
         quick_play_target,
     )
     .await;
-    if result.is_err() {
+    if let Err(e) = &result {
+        // The one failure exit: no `?` inside start_instance can leave the log without its ending line.
+        console::emit_error(&app_handle, &instance_id, e.clone());
         emit_status(&app_handle, &instance_id, "stopped", None, None);
     }
     result
@@ -263,28 +97,6 @@ fn emit_status(app_handle: &AppHandle, instance_id: &str, status: &str, exit_cod
             pid,
         },
     );
-}
-
-/// Copies one output pipe of the game into the console buffer and to the log windows, line by line.
-fn forward_output(
-    app_handle: AppHandle,
-    instance_id: String,
-    stream: &'static str,
-    pipe: impl tokio::io::AsyncRead + Unpin + Send + 'static,
-) {
-    tokio::spawn(async move {
-        let mut reader = BufReader::new(pipe).lines();
-        while let Ok(Some(line)) = reader.next_line().await {
-            let payload = InstanceLogPayload {
-                instance_id: instance_id.clone(),
-                stream: stream.into(),
-                line,
-                timestamp: chrono::Utc::now().timestamp_millis(),
-            };
-            append_instance_log(payload.clone());
-            let _ = app_handle.emit("instance-log", payload);
-        }
-    });
 }
 
 /// Jar files directly in `dir` whose lowercase name contains `needle`.
@@ -473,9 +285,6 @@ async fn start_instance(
         }
     }
 
-    // Start each launch with a fresh console buffer.
-    clear_instance_log(&instance_id);
-
     // 3. Ensure all instance assets, libraries, client core, and Java runtime are provisioned
     lease.set_purpose(Purpose::Provisioning);
     let java_path = match super::provisioning::ensure_instance_provisioned(
@@ -508,35 +317,36 @@ async fn start_instance(
         }
     };
 
+    // Sign in before anything reaches the console, so a refused account leaves only the failure line.
+    let (auth_player, auth_uuid_val, auth_token, auth_user_type) = if let Some(ref acc_id) = account_id {
+        super::auth::ensure_valid_minecraft_token(Some(acc_id))
+            .await
+            .map_err(super::ctx("E_AUTH_FAILED"))?
+    } else {
+        // No offline fallback by name: every launch needs a signed-in account.
+        super::auth::ensure_valid_minecraft_token(None).await?
+    };
+
     // 4. Show the detached log window ONLY if show_log_on_launch is true
     if instance_config.show_log_on_launch {
-        let _ = ensure_or_create_log_window(&app_handle, &instance_id, &instance_config.name);
+        let _ = console::ensure_or_create_log_window(&app_handle, &instance_id, &instance_config.name);
     }
 
     emit_status(&app_handle, &instance_id, "launching", None, None);
 
-    let _ = app_handle.emit(
-        "instance-log",
-        InstanceLogPayload {
-            instance_id: instance_id.clone(),
-            stream: "system".into(),
-            line: tr!(
-                "[Focusite] 正在為實例 '{}' (Minecraft {}) 啟動 Java 進程...",
-                "[Focusite] Starting Java for instance '{}' (Minecraft {})...",
-                instance_config.name, instance_config.version
-            ),
-            timestamp: chrono::Utc::now().timestamp_millis(),
-        },
+    console::emit_system(
+        &app_handle,
+        &instance_id,
+        tr!(
+            "[Focusite] 正在為實例 '{}' (Minecraft {}) 啟動 Java 進程...",
+            "[Focusite] Starting Java for instance '{}' (Minecraft {})...",
+            instance_config.name, instance_config.version
+        ),
     );
-
-    let _ = app_handle.emit(
-        "instance-log",
-        InstanceLogPayload {
-            instance_id: instance_id.clone(),
-            stream: "system".into(),
-            line: tr!("[Focusite] 使用 Java：{}", "[Focusite] Using Java: {}", java_path.display()),
-            timestamp: chrono::Utc::now().timestamp_millis(),
-        },
+    console::emit_system(
+        &app_handle,
+        &instance_id,
+        tr!("[Focusite] 使用 Java：{}", "[Focusite] Using Java: {}", java_path.display()),
     );
 
     // 5. Construct Launch Arguments
@@ -566,15 +376,6 @@ async fn start_instance(
         game_dir
             .join("bin")
             .join(format!("{}.jar", instance_config.version))
-    };
-
-    let (auth_player, auth_uuid_val, auth_token, auth_user_type) = if let Some(ref acc_id) = account_id {
-        super::auth::ensure_valid_minecraft_token(Some(acc_id))
-            .await
-            .map_err(super::ctx("E_AUTH_FAILED"))?
-    } else {
-        // No offline fallback by name: every launch needs a signed-in account.
-        super::auth::ensure_valid_minecraft_token(None).await?
     };
 
     let quick_play = match (quick_play_type.as_deref(), quick_play_target) {
@@ -631,41 +432,32 @@ async fn start_instance(
     let _ = super::instance::update_instance_config(&base_dir, |c| c.last_played_at = Some(played_at));
 
     // Record running process
-    {
-        let mut map = RUNNING_PROCESSES.lock().map_err(|e| e.to_string())?;
-        map.insert(
-            instance_id.clone(),
-            RunningProcessInfo {
-                pid,
-                instance_id: instance_id.clone(),
-                account_id: account_id.clone(),
-                account_name: account_name.clone(),
-            },
-        );
-    }
+    process_registry::register(RunningProcessInfo {
+        pid,
+        instance_id: instance_id.clone(),
+        account_id: account_id.clone(),
+        account_name: account_name.clone(),
+    })?;
     lease.set_purpose(Purpose::Running);
 
     emit_status(&app_handle, &instance_id, "running", None, Some(pid));
 
-    let sys_log = InstanceLogPayload {
-        instance_id: instance_id.clone(),
-        stream: "system".into(),
-        line: tr!("[Focusite] 遊戲進程已成功啟動，PID: {}", "[Focusite] The game started, PID: {}", pid),
-        timestamp: chrono::Utc::now().timestamp_millis(),
-    };
-    append_instance_log(sys_log.clone());
-    let _ = app_handle.emit("instance-log", sys_log);
+    console::emit_system(
+        &app_handle,
+        &instance_id,
+        tr!("[Focusite] 遊戲進程已成功啟動，PID: {}", "[Focusite] The game started, PID: {}", pid),
+    );
 
     if instance_config.show_log_on_launch {
-        let _ = ensure_or_create_log_window(&app_handle, &instance_id, &instance_config.name);
+        let _ = console::ensure_or_create_log_window(&app_handle, &instance_id, &instance_config.name);
     }
 
     // 7. Background log stream listener and process wait
     if let Some(out) = child.stdout.take() {
-        forward_output(app_handle.clone(), instance_id.clone(), "stdout", out);
+        console::forward_output(app_handle.clone(), instance_id.clone(), "stdout", out);
     }
     if let Some(err) = child.stderr.take() {
-        forward_output(app_handle.clone(), instance_id.clone(), "stderr", err);
+        console::forward_output(app_handle.clone(), instance_id.clone(), "stderr", err);
     }
 
     let app_handle_wait = app_handle.clone();
@@ -675,8 +467,9 @@ async fn start_instance(
     let started_at = std::time::Instant::now();
 
     tokio::spawn(async move {
-        // Released only after the exit is fully handled, so nothing edits the instance mid-cleanup.
-        let _lease = lease;
+        // Released after the exit is fully handled (nothing edits the instance mid-cleanup) but before the
+        // final status event, so a Play pressed on seeing it is never refused as busy.
+        let lease = lease;
         let status = child.wait().await;
 
         // Accumulate the session length into the instance's total play time.
@@ -693,29 +486,25 @@ async fn start_instance(
         };
 
         // Remove from running map
-        if let Ok(mut map) = RUNNING_PROCESSES.lock() {
-            map.remove(&inst_id_wait);
-        }
+        process_registry::unregister(&inst_id_wait);
 
         let is_crash = exit_code.map(|c| c != 0).unwrap_or(true);
 
         // When game crashes (exit_code != 0), automatically pop up and focus log window
         if is_crash {
-            let _ = ensure_or_create_log_window(&app_handle_wait, &inst_id_wait, &inst_name_wait);
+            let _ = console::ensure_or_create_log_window(&app_handle_wait, &inst_id_wait, &inst_name_wait);
         }
 
-        let term_log = InstanceLogPayload {
-            instance_id: inst_id_wait.clone(),
-            stream: "system".into(),
-            line: match exit_code {
+        console::emit_system(
+            &app_handle_wait,
+            &inst_id_wait,
+            match exit_code {
                 Some(code) => tr!("[Focusite] 遊戲進程已終止，結束狀態碼：{}", "[Focusite] The game exited with code {}", code),
                 None => tr!("[Focusite] 遊戲進程已終止（無結束狀態碼）", "[Focusite] The game exited without an exit code"),
             },
-            timestamp: chrono::Utc::now().timestamp_millis(),
-        };
-        append_instance_log(term_log.clone());
-        let _ = app_handle_wait.emit("instance-log", term_log);
+        );
 
+        drop(lease);
         emit_status(&app_handle_wait, &inst_id_wait, if is_crash { "crashed" } else { "stopped" }, exit_code, None);
     });
 
@@ -736,34 +525,5 @@ mod tests {
         assert_eq!(find_jars(&dir, "lwjgl"), vec![dir.join("LWJGL-util.jar")]);
         assert!(find_jars(&dir.join("missing"), "lwjgl").is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn test_running_process_map_lifecycle() {
-        {
-            let mut map = RUNNING_PROCESSES.lock().unwrap_or_else(|e| e.into_inner());
-            map.insert(
-                "test-instance".into(),
-                RunningProcessInfo {
-                    pid: 12345,
-                    instance_id: "test-instance".into(),
-                    account_id: Some("acc-001".into()),
-                    account_name: Some("TestUser".into()),
-                },
-            );
-            assert_eq!(map.get("test-instance").map(|p| p.pid), Some(12345));
-        }
-
-        assert!(has_running_instances());
-        assert_eq!(running_instance_count(), 1);
-
-        {
-            let mut map = RUNNING_PROCESSES.lock().unwrap_or_else(|e| e.into_inner());
-            map.remove("test-instance");
-            assert!(map.get("test-instance").is_none());
-        }
-
-        assert!(!has_running_instances());
-        assert_eq!(running_instance_count(), 0);
     }
 }
