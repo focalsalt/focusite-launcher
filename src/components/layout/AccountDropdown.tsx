@@ -141,7 +141,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({
         </div>
 
         <ChevronDown
-          className={cn("h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200", isOpen && "rotate-180")}
+          className={cn("h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200", isOpen && "rotate-180 text-brand-light")}
         />
       </button>
 

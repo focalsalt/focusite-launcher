@@ -60,7 +60,7 @@ export interface JavaInstallationDto {
 
 export interface InstanceLogEvent {
   instance_id: string;
-  stream: "stdout" | "stderr" | "system";
+  stream: "stdout" | "stderr" | "system" | "error";
   line: string;
   timestamp: number;
 }
@@ -121,6 +121,8 @@ export interface ServerPingResult {
 export interface UnconfiguredFolder {
   id: string;
   ignored: boolean;
+  /** False when the backend would refuse this folder name as an instance id. */
+  valid: boolean;
 }
 
 const { call } = transport;
@@ -225,6 +227,9 @@ export const instanceService = {
 
   /** Scans and returns detected system Java environments. */
   listSystemJavas: () => call<JavaInstallationDto[]>("list_system_javas"),
+
+  /** Installed RAM in MB. */
+  getSystemMemoryMb: () => call<number>("get_system_memory_mb"),
 
   /** Launches Minecraft for the instance, returning the process PID. Quick Play opens a world or server directly. */
   launchInstance: (

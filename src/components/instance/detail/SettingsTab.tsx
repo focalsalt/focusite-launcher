@@ -18,15 +18,9 @@ import { splitArgs } from "@/lib/launchOptions";
 import { Tip } from "@/components/ui/tooltip";
 import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 import { cn } from "@/lib/utils";
+import { RAM_MIN, ramTicks } from "@/lib/systemMemory";
+import { useRamMax } from "@/hooks/useRamMax";
 
-const RAM_MIN = 1024;
-const RAM_MAX = 16384;
-const RAM_TICKS = [
-  { value: RAM_MIN, label: "1024 MB" },
-  { value: 4096, label: "4096 MB" },
-  { value: 8192, label: "8192 MB" },
-  { value: RAM_MAX, label: "16384 MB" },
-];
 
 interface SettingsTabProps {
   instance: MinecraftInstance;
@@ -60,6 +54,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   ref,
 }: SettingsTabProps) => {
   const { t } = useI18n();
+  const ramMax = useRamMax();
   const [section, setSection] = useState<"general" | "advanced">("general");
   const pill = useSlidingIndicator(section);
   const [javaPathInput, setJavaPathInput] = useState<string>(selectedJavaPath);
@@ -199,18 +194,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span className="text-slate-400">{t.instSettings.maxHeap}</span>
             <span className="font-mono font-bold text-brand-light">{maxRam} MB</span>
           </div>
-          <Slider value={maxRam} min={1024} max={16384} step={512} onChange={handleRamChange} onCommit={handleRamCommit} />
+          <Slider value={Math.min(maxRam, ramMax)} min={RAM_MIN} max={ramMax} step={512} onChange={handleRamChange} onCommit={handleRamCommit} />
           <div className="relative h-4 font-mono text-3xs text-slate-400">
-            {RAM_TICKS.map(({ value, label }) => (
+            {ramTicks(ramMax).map((value) => (
               <span
                 key={value}
                 className="absolute whitespace-nowrap"
                 style={{
-                  left: `calc(8px + (100% - 16px) * ${(value - RAM_MIN) / (RAM_MAX - RAM_MIN)})`,
-                  transform: value === RAM_MIN ? "none" : value === RAM_MAX ? "translateX(-100%)" : "translateX(-50%)",
+                  left: `calc(8px + (100% - 16px) * ${(value - RAM_MIN) / Math.max(1, ramMax - RAM_MIN)})`,
+                  transform: value === RAM_MIN ? "none" : value === ramMax ? "translateX(-100%)" : "translateX(-50%)",
                 }}
               >
-                {value === 4096 ? t.instSettings.recommended4096 : label}
+                {value === 4096 ? t.instSettings.recommended4096 : `${value} MB`}
               </span>
             ))}
           </div>

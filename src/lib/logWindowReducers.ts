@@ -25,7 +25,8 @@ export function processReducer(state: LogProcess, action: LogProcessAction): Log
       return {
         status,
         activePid: ended ? null : pid || state.activePid,
-        exitCode: exited ? exit_code : state.exitCode,
+        // A stop with no exit code is a launch that failed; it must not inherit the previous run's code.
+        exitCode: exited ? exit_code : status === "stopped" ? null : state.exitCode,
       };
     }
   }

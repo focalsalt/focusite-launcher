@@ -76,10 +76,8 @@ export const PartyView: React.FC<PartyViewProps> = ({ account }) => {
           visible={sceneReady && party.status === "offline"}
         />
       </div>
-      <div className="pointer-events-none absolute left-1 top-1">
+      <div className="pointer-events-none absolute right-1 top-1 flex flex-col items-end gap-2">
         <PartyIdBadge />
-      </div>
-      <div className="pointer-events-none absolute right-1 top-1">
         <PartyPanel />
       </div>
       {glowId && hoveredShare && hover && (

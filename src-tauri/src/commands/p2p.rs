@@ -193,87 +193,11 @@ pub fn lan_world_watch_stop() {
     }
 }
 
-#[cfg(windows)]
-const FIREWALL_RULE: &str = "Focusite Launcher P2P";
-
-/// Runs a hidden console command and returns (success, stdout).
-#[cfg(windows)]
-fn run_hidden(program: &str, args: &[&str]) -> std::io::Result<(bool, String)> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?;
-    Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
-}
-
-/// True when an inbound allow rule for this exact executable exists (always true off Windows).
-#[tauri::command]
-pub async fn p2p_firewall_status() -> Result<bool, String> {
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().to_lowercase();
-        let rule = format!("name={FIREWALL_RULE}");
-        let result = tokio::task::spawn_blocking(move || {
-            run_hidden("netsh", &["advfirewall", "firewall", "show", "rule", &rule, "verbose"])
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-        // netsh exits non-zero when no rule matches.
-        Ok(matches!(result, Ok((true, out)) if out.to_lowercase().contains(&exe)))
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(true)
-    }
-}
-
-/// What the user should do about the firewall before a party: "windows" (the rule is missing and can be added),
-/// "linux" (allow the tunnel ports by hand), or "none". macOS has no step: the system asks for itself.
+/// What the user should do about the firewall before a party: "linux" (allow the tunnel ports by hand) or "none".
+/// Windows and macOS have no step of ours: the system shows its own prompt for a program without a rule.
 #[tauri::command]
 pub async fn p2p_firewall_advice() -> Result<&'static str, String> {
-    #[cfg(windows)]
-    {
-        Ok(if p2p_firewall_status().await? { "none" } else { "windows" })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        Ok("linux")
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        Ok("none")
-    }
-}
-
-/// Adds the inbound allow rule for this executable. Windows shows one UAC prompt; declining returns an error.
-#[tauri::command]
-pub async fn p2p_firewall_setup() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-        let netsh = format!(
-            "/c netsh advfirewall firewall delete rule name=\"{FIREWALL_RULE}\" & netsh advfirewall firewall add rule name=\"{FIREWALL_RULE}\" dir=in action=allow program=\"{exe}\" protocol=UDP enable=yes profile=private,domain"
-        );
-        let script = format!(
-            "Start-Process -FilePath cmd.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '{}'",
-            netsh.replace('\'', "''")
-        );
-        let (ok, _) = tokio::task::spawn_blocking(move || run_hidden("powershell", &["-NoProfile", "-Command", &script]))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        if !ok {
-            return Err("E_FIREWALL_DENIED".into());
-        }
-        if p2p_firewall_status().await? {
-            Ok(())
-        } else {
-            Err("E_FIREWALL_FAILED".into())
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(())
-    }
+    Ok(if cfg!(target_os = "linux") { "linux" } else { "none" })
 }
 
 #[cfg(test)]
@@ -291,7 +215,6 @@ mod tests {
                 ("E_PEER_JOIN_FIREWALL_LINUX", true),
                 ("E_PEER_HANDSHAKE_FIREWALL_LINUX", true),
                 ("firewallLinuxBody", true),
-                ("firewallWindowsBody", false),
             ] {
                 let line = text.lines().find(|l| l.trim_start().starts_with(code)).unwrap_or_else(|| panic!("{file}: {code} missing"));
                 assert!(line.contains(&dash), "{file}: {code} must name {dash}");

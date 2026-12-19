@@ -20,7 +20,7 @@ import {
   InstanceStatusEvent,
   LogFileEntry,
 } from "@/services/instanceService";
-import { diagnosticService } from "@/services/diagnosticService";
+import { diagnosticService, type FixAction } from "@/services/diagnosticService";
 import {
   diagnosisReducer,
   historyReducer,
@@ -43,6 +43,7 @@ import { toast } from "@/lib/toast";
 import { Toaster } from "@/components/ui/Toaster";
 import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-indicator";
 import { cn } from "@/lib/utils";
+import { ramLimit } from "@/lib/systemMemory";
 
 /** Keeps the newest lines in memory; older ones are dropped. */
 const MAX_LOG_LINES = 10_000;
@@ -67,14 +68,14 @@ function rowKey(log: InstanceLogEvent) {
  * shortcut: all rows stay in the DOM, add a virtualizer if 10k lines still stutter.
  */
 const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogEvent; withMeta: boolean }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   let streamColor = "text-slate-300";
   let tagColor = "text-slate-400 border-slate-700 bg-slate-800/40";
 
   if (log.stream === "system") {
     streamColor = "text-success-400 font-semibold";
     tagColor = "text-success-400 border-success-500/30 bg-success-500/10";
-  } else if (log.stream === "stderr") {
+  } else if (log.stream === "stderr" || log.stream === "error") {
     streamColor = "text-danger-400";
     tagColor = "text-danger-400 border-danger-500/30 bg-danger-500/10";
   }
@@ -91,7 +92,9 @@ const LogRow = React.memo(function LogRow({ log, withMeta }: { log: InstanceLogE
           </span>
         </>
       )}
-      <span data-log-text className={cn("break-all whitespace-pre-wrap", streamColor)}>{log.line}</span>
+      <span data-log-text className={cn("break-all whitespace-pre-wrap", streamColor)}>
+        {log.stream === "error" ? t.logWin.launchFailedLine(toUserMessage(log.line)) : log.line}
+      </span>
     </div>
   );
 });
@@ -203,12 +206,17 @@ export const LogWindow: React.FC = () => {
   }, [historyText, activeInstanceId]);
   const shownLogs = viewingHistory ? historyEvents : logs;
 
-  const runDiagnosis = async (currentLogs = shownLogs) => {
+  /** `fromDiskOf`: read latest.log and the crash report of that instance first; the shown text is the fallback. */
+  const runDiagnosis = async (currentLogs = shownLogs, fromDiskOf?: string) => {
     if (currentLogs.length === 0) return;
     dispatchDiagnosis({ type: "started" });
     try {
-      const fullText = currentLogs.map((l) => l.line).join("\n");
-      const res = await diagnosticService.diagnoseLogContent(fullText);
+      let res = fromDiskOf
+        ? await diagnosticService.diagnoseInstanceLog(fromDiskOf).catch(() => null)
+        : null;
+      if (!res?.hasCrash) {
+        res = await diagnosticService.diagnoseLogContent(currentLogs.map((l) => l.line).join("\n"));
+      }
       dispatchDiagnosis({ type: "done", result: res });
     } catch (e) {
       console.error("Failed to run log diagnosis:", e);
@@ -271,7 +279,7 @@ export const LogWindow: React.FC = () => {
         setTimeout(() => {
           flushLogs();
           setLogs((currentLogs) => {
-            runDiagnosis(currentLogs);
+            runDiagnosis(currentLogs, event.payload.instance_id);
             return currentLogs;
           });
         }, 300);
@@ -319,6 +327,73 @@ export const LogWindow: React.FC = () => {
     return text ? [{ label: t.contextMenu.copyLine, icon: Copy, onSelect: () => void copy(text) }] : [];
   };
 
+  /** Runs one fix button of the diagnosis card; each press is the user's confirmation. */
+  const runFix = async (action: FixAction) => {
+    if (!activeInstanceId) return;
+    const fix = t.logWin.fix;
+    try {
+      switch (action.type) {
+        case "retry":
+          dispatchDiagnosis({ type: "dismiss" });
+          autoDiagnosedRef.current = false;
+          handleClearLogs();
+          // No account given: the backend uses the signed-in one.
+          await instanceService.launchInstance(activeInstanceId);
+          break;
+        case "copyLog":
+          await handleCopyLogs();
+          break;
+        case "openModsFolder":
+          await instanceService.openInstanceDirectory(activeInstanceId, "mods");
+          break;
+        case "switchJava": {
+          const javas = await instanceService.listSystemJavas();
+          const java = javas.find((j) => j.major_version === action.major);
+          if (!java) {
+            toast(fix.noJava(action.major), "error");
+            return;
+          }
+          await instanceService.updateInstanceSettings(activeInstanceId, { javaPath: java.path });
+          toast(fix.switched(action.major), "success");
+          break;
+        }
+        case "raiseMemory": {
+          const [total, inst] = await Promise.all([
+            instanceService.getSystemMemoryMb(),
+            instanceService.getInstance(activeInstanceId),
+          ]);
+          // At least 2 GB more than now, never past what this machine can give.
+          const limit = ramLimit(total);
+          const mb = Math.min(limit, Math.max(action.maxMb, (inst?.maxMemoryMb ?? 0) + 2048));
+          if (inst?.maxMemoryMb && mb <= inst.maxMemoryMb) {
+            toast(fix.atLimit(limit), "error");
+            return;
+          }
+          await instanceService.updateInstanceSettings(activeInstanceId, { maxMemoryMb: mb });
+          toast(fix.raised(mb), "success");
+          break;
+        }
+      }
+    } catch (e) {
+      toast(`${fix.failed}: ${toUserMessage(e)}`, "error");
+    }
+  };
+
+  // Only the buttons this card knows how to run; the rest (disableMod, driver help...) arrive in later steps.
+  const fixActions = (diagnosticResult?.actions ?? []).filter((a) =>
+    ["retry", "copyLog", "openModsFolder", "switchJava", "raiseMemory"].includes(a.type),
+  );
+  const fixLabel = (a: FixAction) => {
+    const fix = t.logWin.fix;
+    switch (a.type) {
+      case "switchJava": return fix.switchJava(a.major);
+      case "raiseMemory": return fix.raiseMemory(a.maxMb);
+      case "retry": return fix.retry;
+      case "copyLog": return fix.copyLog;
+      default: return fix.openModsFolder;
+    }
+  };
+
   const handleClearLogs = () => {
     pendingRef.current = [];
     setLogs([]);
@@ -338,7 +413,7 @@ export const LogWindow: React.FC = () => {
     const needle = filterText.toLowerCase();
     return shownLogs.filter(
       (log) =>
-        (streamFilter === "all" || log.stream === streamFilter) &&
+        (streamFilter === "all" || log.stream === streamFilter || (streamFilter === "stderr" && log.stream === "error")) &&
         (!needle || log.line.toLowerCase().includes(needle))
     );
   }, [shownLogs, streamFilter, filterText]);
@@ -393,10 +468,16 @@ export const LogWindow: React.FC = () => {
               {t.logWin.starting}
             </Badge>
           )}
-          {status === "stopped" && (
+          {status === "stopped" && exitCode === null && (
+            <Badge className="bg-danger-500/20 border-danger-500/40 text-danger-400 gap-1.5 py-0.5 px-2">
+              <AlertTriangle className="h-3 w-3" />
+              {t.logWin.launchFailed}
+            </Badge>
+          )}
+          {status === "stopped" && exitCode !== null && (
             <Badge className="bg-slate-500/20 border-slate-500/40 text-slate-300 gap-1.5 py-0.5 px-2">
               <CheckCircle2 className="h-3 w-3" />
-              {t.logWin.stopped(exitCode ?? 0)}
+              {t.logWin.stopped(exitCode)}
             </Badge>
           )}
           {status === "crashed" && (
@@ -555,6 +636,23 @@ export const LogWindow: React.FC = () => {
                   {diagnosticResult.suggestion}
                 </div>
               </div>
+
+              {fixActions.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {fixActions.map((action) => (
+                    <Button
+                      key={JSON.stringify(action)}
+                      size="sm"
+                      variant={action.type === "retry" ? "default" : "outline"}
+                      disabled={action.type === "retry" && isLive}
+                      onClick={() => void runFix(action)}
+                      className="h-7 text-xs"
+                    >
+                      {fixLabel(action)}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           </DialogContent>
         )}

@@ -4,7 +4,7 @@ pub mod parser;
 pub mod rules;
 
 pub use parser::LogDiagnosticEngine;
-pub use rules::{DiagnosticReport, DiagnosticResult, DiagnosticSeverity};
+pub use rules::{DiagnosticReport, DiagnosticResult, DiagnosticSeverity, FixAction};
 
 /// Formats the zh-TW or the en-US template, for text the backend writes itself.
 #[macro_export]

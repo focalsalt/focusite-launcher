@@ -67,9 +67,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             className="w-full max-w-md space-y-6 text-center"
           >
             <div className="space-y-3">
-              <div className="inline-flex items-center justify-center h-16 w-16 rounded-2xl bg-gradient-to-br from-brand to-brand-dark shadow-xl shadow-brand/20 border border-white/20">
-                <img src="/focusite-icon.svg" alt="" className="h-10 w-10" />
-              </div>
+              <img src="/focusite-icon.svg" alt="" className="mx-auto h-28 w-28 drop-shadow-xl" />
 
               <div className="space-y-1">
                 <div className="flex items-center justify-center gap-2">
