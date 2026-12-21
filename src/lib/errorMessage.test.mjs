@@ -56,6 +56,13 @@ test("keeps data details and reads the full-width colon of ctx()", () => {
   assert.equal(toUserMessage("E_FILE_STORE_FAILED：boom"), withRetryHint(enUS.errorCodes.E_FILE_STORE_FAILED));
 });
 
+test("a partly failed mod change names the files that failed, in both languages", () => {
+  for (const locale of ["zh-TW", "en-US"]) {
+    language = locale;
+    assert.match(toUserMessage("E_MOD_UPDATE_FAILED: sodium-0.6.jar, lithium-0.12.jar"), /sodium-0\.6\.jar, lithium-0\.12\.jar/, locale);
+  }
+});
+
 test("shows backend Chinese text only in the Chinese UI", () => {
   language = "zh-TW";
   assert.equal(toUserMessage("找不到實例"), "找不到實例");

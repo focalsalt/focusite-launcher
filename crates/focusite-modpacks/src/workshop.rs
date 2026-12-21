@@ -103,6 +103,9 @@ pub struct InstallPlanItem {
     pub is_required_dep: bool,
     pub is_optional_dep: bool,
     pub already_installed: bool,
+    /// The installed copy is switched off (`.disabled`).
+    #[serde(default)]
+    pub installed_disabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +270,56 @@ async fn get_json<T: serde::de::DeserializeOwned>(
     resp.json::<T>().await.map_err(http_err)
 }
 
+/// `GET /version/{id}`. An id that could change the request path is refused; a non-2xx answer is an error.
+pub(crate) async fn get_version<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    version_id: &str,
+) -> Result<T, ModpackError> {
+    if !is_safe_token(version_id) || version_id == "." || version_id.contains("..") {
+        return Err(ModpackError::InvalidArchive("invalid version id".into()));
+    }
+    get_json(client.get(format!("{}/version/{}", MODRINTH_API_BASE, version_id))).await
+}
+
+/// Projects of the mods already in `mods_dir`, by file hash; the value is true when only a switched-off copy exists.
+async fn installed_projects(
+    client: &reqwest::Client,
+    mods_dir: &Path,
+) -> Result<HashMap<String, bool>, ModpackError> {
+    let mut files = Vec::new();
+    // shortcut: hashes every jar on the async thread; move to spawn_blocking if large mod folders stall the UI.
+    for entry in std::fs::read_dir(mods_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let disabled = name.ends_with(".disabled");
+        if !name.trim_end_matches(".disabled").ends_with(".jar") {
+            continue;
+        }
+        if let Some(sha1) = crate::stack_migration::sha1_of_file(&entry.path()) {
+            files.push((sha1, disabled));
+        }
+    }
+    let hashes: Vec<String> = files.iter().map(|(sha1, _)| sha1.clone()).collect();
+    let known = crate::stack_migration::lookup_installed(client, &hashes).await?;
+    let mut projects = HashMap::new();
+    for (sha1, disabled) in files {
+        if let Some(v) = known.get(&sha1) {
+            *projects.entry(v.project_id.clone()).or_insert(true) &= disabled;
+        }
+    }
+    Ok(projects)
+}
+
+/// Marks a dependency the instance already has: the same project, or a switched-off file of the same name.
+fn mark_installed(item: &mut InstallPlanItem, projects: &HashMap<String, bool>, filenames: &HashSet<String>) {
+    if let Some(disabled) = projects.get(&item.project_id) {
+        item.already_installed = true;
+        item.installed_disabled = *disabled;
+    } else if !item.already_installed && filenames.contains(&format!("{}.disabled", item.filename.to_lowercase())) {
+        item.already_installed = true;
+        item.installed_disabled = true;
+    }
+}
+
 /// Lists the filter categories Modrinth offers for one project type.
 pub async fn list_categories(
     client: &reqwest::Client,
@@ -368,7 +421,7 @@ pub async fn list_project_versions(
         .map(|l| l.trim().to_lowercase())
         .filter(|l| is_safe_token(l) && l != "vanilla" && l != "custom")
     {
-        query.push(("loaders", serde_json::to_string(&[ld]).unwrap_or_default()));
+        query.push(("loaders", serde_json::to_string(&crate::stack_migration::compatible_loaders(&ld)).unwrap_or_default()));
     }
     let raw: Vec<Raw> = get_json(
         client
@@ -437,26 +490,18 @@ pub async fn resolve_install_plan(
     let mut required_dependencies = Vec::new();
     let mut optional_dependencies = Vec::new();
     let mut conflict_warnings = Vec::new();
-    let mut visited_projects = HashSet::new();
+    // Every selected project up front, so one selected item is never listed as another's dependency.
+    let mut visited_projects: HashSet<String> = selected_items.iter().map(|(p, _)| p.clone()).collect();
     let mut total_download_size: u64 = 0;
+    // Asked for once, and only when something has a dependency.
+    let mut projects: Option<HashMap<String, bool>> = None;
 
-    for (proj_id, ver_id) in selected_items {
-        visited_projects.insert(proj_id.clone());
-
-        // Fetch version detail from Modrinth
-        let ver_url = format!("{}/version/{}", MODRINTH_API_BASE, ver_id);
-        let resp = client
-            .get(&ver_url)
-            .header("User-Agent", get_user_agent())
-            .send()
-            .await
-            .map_err(|e| ModpackError::InvalidArchive(e.to_string()))?;
-
-        if !resp.status().is_success() {
-            continue;
+    for (_, ver_id) in selected_items {
+        // A version that cannot be fetched is an error, never a silently missing item.
+        let detail: RawVerItem = get_version(client, ver_id).await?;
+        if projects.is_none() && detail.dependencies.iter().flatten().any(|d| d.dependency_type != "incompatible") {
+            projects = Some(installed_projects(client, instance_mods_dir).await?);
         }
-
-        let detail: RawVerItem = resp.json().await?;
         let file = detail
             .files
             .iter()
@@ -482,6 +527,7 @@ pub async fn resolve_install_plan(
                 is_required_dep: false,
                 is_optional_dep: false,
                 already_installed: already,
+                installed_disabled: false,
             });
 
             // Parse dependencies with BFS queue
@@ -522,7 +568,10 @@ pub async fn resolve_install_plan(
                             )
                             .await
                             {
-                                Ok((dep_item, sub_deps)) => {
+                                Ok((mut dep_item, sub_deps)) => {
+                                    if let Some(projects) = &projects {
+                                        mark_installed(&mut dep_item, projects, &installed_filenames);
+                                    }
                                     if !dep_item.already_installed {
                                         total_download_size += dep_item.size;
                                     }
@@ -544,7 +593,7 @@ pub async fn resolve_install_plan(
                     if let Some(ref dep_proj_id) = dep.project_id {
                         if !visited_projects.contains(dep_proj_id) {
                             visited_projects.insert(dep_proj_id.clone());
-                            if let Ok((dep_item, _)) = resolve_dependency_item(
+                            if let Ok((mut dep_item, _)) = resolve_dependency_item(
                                 client,
                                 dep_proj_id,
                                 dep.version_id.as_deref(),
@@ -555,6 +604,9 @@ pub async fn resolve_install_plan(
                             )
                             .await
                             {
+                                if let Some(projects) = &projects {
+                                    mark_installed(&mut dep_item, projects, &installed_filenames);
+                                }
                                 optional_dependencies.push(dep_item);
                             }
                         }
@@ -671,6 +723,7 @@ async fn resolve_dependency_item(
         is_required_dep: !is_optional,
         is_optional_dep: is_optional,
         already_installed: already,
+        installed_disabled: false,
     };
 
     Ok((plan_item, sub_deps))
@@ -736,5 +789,36 @@ mod tests {
         let json = serde_json::to_string(&summary).unwrap();
         let restored: WorkshopProjectSummary = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.slug, "sodium");
+    }
+
+    #[test]
+    fn a_dependency_counts_as_installed_by_project_or_switched_off_file_name() {
+        // (projects in the folder -> all switched off, files in the folder, already by name) => (installed, switched off)
+        for (projects, files, by_name, expected) in [
+            (vec![("dep", false)], vec!["dep-old.jar"], false, (true, false)),
+            (vec![("dep", true)], vec!["dep-old.jar.disabled"], false, (true, true)),
+            (vec![("other", false)], vec!["other.jar"], false, (false, false)),
+            (vec![], vec!["dep.jar.disabled"], false, (true, true)),
+            (vec![], vec!["dep.jar"], true, (true, false)),
+            (vec![], vec![], false, (false, false)),
+        ] {
+            let mut item = InstallPlanItem {
+                project_id: "dep".into(),
+                version_id: "v".into(),
+                name: "Dep".into(),
+                filename: "Dep.jar".into(),
+                download_url: String::new(),
+                sha1: String::new(),
+                size: 1,
+                is_primary: false,
+                is_required_dep: true,
+                is_optional_dep: false,
+                already_installed: by_name,
+                installed_disabled: false,
+            };
+            let projects = projects.into_iter().map(|(p, off)| (p.to_string(), off)).collect();
+            mark_installed(&mut item, &projects, &files.iter().map(|f| f.to_string()).collect());
+            assert_eq!((item.already_installed, item.installed_disabled), expected, "{files:?}");
+        }
     }
 }

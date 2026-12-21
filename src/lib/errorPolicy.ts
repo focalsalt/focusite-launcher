@@ -110,7 +110,6 @@ export const ERROR_POLICY: Record<ErrorCode, ErrorPolicy> = {
   E_FRAME_UNKNOWN_TYPE: "data",
   E_FRIEND_ACTION_UNKNOWN: "data",
   E_FRIEND_REQUEST_BLOCKED: "plain",
-  E_GAME_FOLDER_INVALID: "stepNoHint", // 固定狀態
   E_ICON_SAVE_FAILED: "step",
   E_IGNORE_LIST_READ_FAILED: "step",
   E_IGNORE_LIST_WRITE_FAILED: "step",
@@ -181,10 +180,16 @@ export const ERROR_POLICY: Record<ErrorCode, ErrorPolicy> = {
   E_MODS_FOLDER_CREATE_FAILED: "step",
   E_MODS_READ_FAILED: "step",
   E_MOD_DOWNLOAD_FAILED: "step",
+  E_MOD_CHANGED: "data",
+  E_MOD_LOOKUP_FAILED: "stepNoHint", // 訊息已含建議
+  E_MOD_NAME_CONFLICT: "data",
+  E_MOD_SOURCE_UNKNOWN: "data",
+  E_MOD_VERSION_INCOMPATIBLE: "plain",
+  E_MOD_VERSION_UNUSABLE: "plain",
   E_MOD_NOT_FOUND: "data",
   E_MOD_PLACE_FAILED: "data",
   E_MOD_TOGGLE_FAILED: "step",
-  E_MOD_UPDATE_FAILED: "step",
+  E_MOD_UPDATE_FAILED: "data", // 失敗的檔名要留下
   E_MOVE_FAILED: "step",
   E_MOVE_INSTANCE_BUSY: "data",
   E_MOVE_NAME_TAKEN: "data",
@@ -279,7 +284,6 @@ export const ERROR_POLICY: Record<ErrorCode, ErrorPolicy> = {
   E_SYMLINK_UNSUPPORTED: "data",
   E_TARGET_FOLDER_CREATE_FAILED: "step",
   E_TARGET_FOLDER_INVALID: "stepNoHint", // 固定狀態
-  E_TARGET_FOLDER_OUTSIDE: "plain",
   E_TEMP_FOLDER_CREATE_FAILED: "step",
   E_THEME_FOLDER_FAILED: "step",
   E_THEME_INVALID: "stepNoHint", // 固定狀態

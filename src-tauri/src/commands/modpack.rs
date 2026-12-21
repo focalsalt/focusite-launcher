@@ -1,6 +1,7 @@
 //! Modpack import commands supporting .mrpack (Modrinth), .zip (CurseForge), Focusite export archives and
 //! other launchers' instance folders.
 
+use focusite_modpacks::stack_migration::sha1_of_file;
 use super::ui_language::tr;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -1178,10 +1179,6 @@ pub struct DownloadMatch {
 pub struct AdoptRequest {
     pub item: MissingModItem,
     pub source_path: String,
-}
-
-fn sha1_of_file(path: &Path) -> Option<String> {
-    focusite_core::hash::sha1_file(path).ok().map(|(sha1, _)| sha1)
 }
 
 fn load_pending(inst_dir: &Path) -> Vec<PendingJob> {
