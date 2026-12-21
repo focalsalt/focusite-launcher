@@ -541,7 +541,11 @@ fn check_target(
         return Err("E_MOD_VERSION_INCOMPATIBLE".into());
     }
     let item = fetched.item.ok_or("E_MOD_VERSION_UNUSABLE")?;
-    if !sanitize_safe_package_filename(&item.new_filename)?.ends_with(".jar") {
+    // The name is written as given, so it must equal what sanitize accepted (sanitize trims; a "replace" variant would differ).
+    if sanitize_safe_package_filename(&item.new_filename)? != item.new_filename {
+        return Err(format!("E_FILE_NAME_ILLEGAL: {}", item.new_filename));
+    }
+    if !item.new_filename.ends_with(".jar") {
         return Err(format!("E_FILE_TYPE_BLOCKED: {}", item.new_filename));
     }
     validate_download_url(&item.download_url)?;
@@ -1160,6 +1164,19 @@ mod tests {
         };
         check_target(fetched.clone(), "P", "1.21.1", "Quilt").unwrap();
         assert_eq!(check_target(fetched, "P", "1.21.1", "forge").unwrap_err(), "E_MOD_VERSION_INCOMPATIBLE");
+    }
+
+    #[test]
+    fn a_new_file_name_that_is_not_one_plain_jar_name_is_refused() {
+        for name in ["..\\evil.jar", "x/a.jar", " a-2.jar", "a-2.jar "] {
+            let fetched = FetchedVersion {
+                project_id: "P".into(),
+                game_versions: vec!["1.21.1".into()],
+                loaders: vec!["fabric".into()],
+                item: Some(update(name, "https://cdn.modrinth.com/a-2.jar")),
+            };
+            assert!(check_target(fetched, "P", "1.21.1", "fabric").is_err(), "{name}");
+        }
     }
 
     #[test]
