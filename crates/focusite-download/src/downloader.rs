@@ -425,6 +425,15 @@ impl Downloader {
 mod tests {
     use super::*;
 
+    /// Every download's future is nested inside the provisioning futures, which run on 2 MiB worker threads:
+    /// a large value held across `.await` overflowed the stack on a first Forge install.
+    #[test]
+    fn download_future_stays_small() {
+        let dl = Downloader::default();
+        let size = std::mem::size_of_val(&dl.download_file("u", "d", None, None, "t"));
+        assert!(size < 8 * 1024, "download_file future is {size} bytes");
+    }
+
     #[tokio::test]
     async fn slow_but_steady_body_finishes_past_the_timeout() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
