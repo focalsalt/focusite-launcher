@@ -82,7 +82,8 @@ export const DialogContent = React.forwardRef<
       ref={ref}
       initial={{ opacity: 0, scale: 0.95, y: 8 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: 8 }}
+      // Tween out: a spring's settle tail keeps the invisible overlay mounted, blocking clicks for ~0.5s.
+      exit={{ opacity: 0, scale: 0.95, y: 8, transition: { duration: DURATION.base } }}
       transition={SPRING_DIALOG}
       className={cn(
         "relative z-10 w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-white/15 bg-slate-900 p-6 shadow-2xl space-y-4",
