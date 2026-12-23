@@ -5,8 +5,9 @@ import React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CircleHelp, Monitor, MonitorSmartphone, Package, Server } from "lucide-react";
+import { ArrowLeftRight, CircleHelp, Monitor, MonitorSmartphone, Package, Server } from "lucide-react";
 import type { ModSideInfo } from "@/services/instanceService";
 import type { PackFileInfo } from "@/types/navigation";
 import { useI18n } from "@/i18n";
@@ -160,6 +161,8 @@ export const ModItem = React.memo(function ModItem({
   selectMode,
   selected,
   onSelect,
+  onChangeVersion,
+  changeLockedHint,
 }: {
   /** Select mode: a checkbox replaces the switch and a click ticks the row. */
   selectMode?: boolean;
@@ -177,6 +180,10 @@ export const ModItem = React.memo(function ModItem({
   loading?: boolean;
   /** Reserve the icon slot (lists whose details are read). */
   showIcon?: boolean;
+  /** Offers changing the file to another version. Pass a stable function. */
+  onChangeVersion?: (name: string) => void;
+  /** Why that is off right now. */
+  changeLockedHint?: string;
 }) {
   const { t } = useI18n();
   const side = info?.side;
@@ -247,6 +254,20 @@ export const ModItem = React.memo(function ModItem({
             {t.mods.sideNames[side]}
             <span className="sr-only"> ({sideHint})</span>
           </Badge>
+        )}
+        {onChangeVersion && !selectMode && (
+          <span title={changeLockedHint ?? t.modVersion.change}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!!changeLockedHint}
+              onClick={() => onChangeVersion(name)}
+              aria-label={`${t.modVersion.change}: ${title}`}
+              className="h-7 px-2 text-slate-400 hover:text-white"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </Button>
+          </span>
         )}
         <span className="text-2xs text-slate-400 font-medium">
           {enabled ? t.common.enabled : t.common.disabled}

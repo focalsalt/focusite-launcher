@@ -68,6 +68,7 @@ export interface InstallPlanItem {
   is_required_dep: boolean;
   is_optional_dep: boolean;
   already_installed: boolean;
+  installed_disabled?: boolean;
 }
 
 type u64Number = number;
@@ -103,6 +104,24 @@ export interface ModUpdateItem {
   original_filename: string;
   mod_name: string;
   new_filename: string;
+  project_id: string;
+  version_id: string;
+  version_number: string;
+  version_type: string;
+  current_sha1: string;
+}
+
+export interface ModUpdateCheck {
+  updates: ModUpdateItem[];
+  /** Files that could not be checked: unreadable, or unknown to Modrinth. */
+  unchecked: string[];
+}
+
+export interface InstalledVersion {
+  projectId: string;
+  versionId: string;
+  versionNumber: string;
+  sha1: string;
 }
 
 export const workshopService = {
@@ -210,12 +229,23 @@ export const workshopService = {
   },
 
   /** Mods among `filenames` that have a newer file for the instance's Minecraft version and loader. */
-  async checkModUpdates(instanceId: string, filenames: string[]): Promise<ModUpdateItem[]> {
-    return await transport.call<ModUpdateItem[]>("instance_check_mod_updates", { instanceId, filenames });
+  async checkModUpdates(instanceId: string, filenames: string[]): Promise<ModUpdateCheck> {
+    return await transport.call<ModUpdateCheck>("instance_check_mod_updates", { instanceId, filenames });
   },
 
-  /** Replaces the named mods with their newer files; returns how many were replaced. */
-  async applyModUpdates(instanceId: string, filenames: string[]): Promise<number> {
-    return await transport.call<number>("instance_apply_mod_updates", { instanceId, filenames });
+  /** Which Modrinth version an installed file is; rejects with `E_MOD_SOURCE_UNKNOWN` when Modrinth has none. */
+  async lookupModByFile(instanceId: string, folder: "mods" | "coremods", filename: string): Promise<InstalledVersion> {
+    return await transport.call<InstalledVersion>("mod_lookup_by_file", { instanceId, folder, filename });
+  },
+
+  /** `sha1` is the one `lookupModByFile` returned, so a file changed since then is left alone. */
+  async replaceModVersion(instanceId: string, folder: "mods" | "coremods", filename: string, versionId: string, sha1: string): Promise<void> {
+    await transport.call("mod_replace_version", { instanceId, folder, filename, versionId, sha1 });
+  },
+
+  /** Replaces the named mods with the confirmed versions; `failed` names the files left as they were. */
+  async applyModUpdates(instanceId: string, updates: ModUpdateItem[]): Promise<{ replaced: number; failed: string[] }> {
+    const items = updates.map((u) => ({ filename: u.original_filename, versionId: u.version_id, sha1: u.current_sha1 }));
+    return await transport.call("instance_apply_mod_updates", { instanceId, items });
   },
 };

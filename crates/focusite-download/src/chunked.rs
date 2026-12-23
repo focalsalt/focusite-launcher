@@ -240,7 +240,8 @@ pub async fn download_file_chunked(
     // 4. Validate complete file SHA-1
     let mut file = tokio::fs::File::open(temp_dest).await?;
     let mut hasher = Sha1::new();
-    let mut buf = [0u8; 64 * 1024];
+    // Heap, not an array: an array held across `.await` is stored in every caller's future and overflows the stack.
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = file.read(&mut buf).await?;
         if n == 0 {

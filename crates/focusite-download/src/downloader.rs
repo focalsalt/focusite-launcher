@@ -235,6 +235,10 @@ impl Downloader {
 
         if should_chunk {
             let total_sz = maybe_size.unwrap();
+            // The chunked path preallocates the probed size, so the cap has to apply here too.
+            if let Some(limit) = expected_size.filter(|&limit| total_sz > limit) {
+                return Err(DownloadError::SizeExceeded { path: temp_dest.to_string_lossy().to_string(), limit });
+            }
             match download_file_chunked(
                 client,
                 candidate_url,
@@ -421,6 +425,15 @@ impl Downloader {
 mod tests {
     use super::*;
 
+    /// Every download's future is nested inside the provisioning futures, which run on 2 MiB worker threads:
+    /// a large value held across `.await` overflowed the stack on a first Forge install.
+    #[test]
+    fn download_future_stays_small() {
+        let dl = Downloader::default();
+        let size = std::mem::size_of_val(&dl.download_file("u", "d", None, None, "t"));
+        assert!(size < 8 * 1024, "download_file future is {size} bytes");
+    }
+
     #[tokio::test]
     async fn slow_but_steady_body_finishes_past_the_timeout() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -517,6 +530,19 @@ mod tests {
         addr
     }
 
+    /// The chunked path preallocates the probed size, so a file bigger than the cap must stop before any download.
+    #[tokio::test]
+    async fn probed_size_larger_than_expected_size_is_rejected_before_chunking() {
+        let size = CHUNK_THRESHOLD_BYTES + 1;
+        let head = format!("HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
+        let addr = serve_once(head.into_bytes()).await;
+        let dl = Downloader::new(Duration::from_secs(2), Duration::from_secs(2), 1);
+        let dest = std::env::temp_dir().join(format!("fc_probe_big_{}", std::process::id()));
+        let limit = CHUNK_THRESHOLD_BYTES;
+        let res = dl.download_file_with_size(&format!("http://{addr}/f"), &dest, None, Some(limit), None, "probe").await;
+        assert!(matches!(res, Err(DownloadError::SizeExceeded { limit: l, .. }) if l == limit), "{res:?}");
+        assert!(!dest.exists());
+    }
     #[tokio::test]
     async fn body_larger_than_expected_size_is_rejected() {
         let mut resp = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
