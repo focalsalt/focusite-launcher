@@ -18,6 +18,37 @@ pub struct MigrationUpdateItem {
     pub download_url: String,
     pub sha1: String,
     pub size: u64,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub version_id: String,
+    #[serde(default)]
+    pub version_number: String,
+    #[serde(default)]
+    pub version_type: String,
+    /// SHA-1 of the installed file when the update was worked out; empty in migration plans without one.
+    #[serde(default)]
+    pub current_sha1: String,
+}
+
+/// The Modrinth version an installed file is.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledVersion {
+    pub project_id: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub sha1: String,
+}
+
+/// One version chosen by id, with what is needed to decide whether it may replace a file.
+#[derive(Debug, Clone)]
+pub struct FetchedVersion {
+    pub project_id: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    /// Its main file; `None` when the version has no file or no SHA-1.
+    pub item: Option<MigrationUpdateItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +77,14 @@ struct ModrinthFile {
 #[derive(Deserialize)]
 struct ModrinthVersion {
     #[serde(default)]
+    id: String,
+    #[serde(default)]
+    project_id: String,
+    #[serde(default)]
+    version_number: String,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
     name: String,
     #[serde(default)]
     game_versions: Vec<String>,
@@ -56,8 +95,18 @@ struct ModrinthVersion {
 }
 
 /// SHA-1 of a file, read in chunks; `None` when the file cannot be read.
-fn sha1_of_file(path: &Path) -> Option<String> {
+pub fn sha1_of_file(path: &Path) -> Option<String> {
     focusite_core::hash::sha1_file(path).ok().map(|(sha1, _)| sha1)
+}
+
+/// The Modrinth loader names whose mods run on `loader`: Quilt also loads Fabric mods.
+pub fn compatible_loaders(loader: &str) -> Vec<String> {
+    let loader = loader.trim().to_lowercase();
+    if loader == "quilt" {
+        vec![loader, "fabric".into()]
+    } else {
+        vec![loader]
+    }
 }
 
 /// Asks Modrinth about many file hashes at once. `endpoint` is `version_files` (the version each file is) or
@@ -75,7 +124,7 @@ async fn lookup_hashes(
     for chunk in hashes.chunks(HASHES_PER_REQUEST) {
         let mut body = serde_json::json!({ "hashes": chunk, "algorithm": "sha1" });
         if let Some((loader, game_version)) = target {
-            body["loaders"] = serde_json::json!([loader.to_lowercase()]);
+            body["loaders"] = serde_json::json!(compatible_loaders(loader));
             body["game_versions"] = serde_json::json!([game_version]);
         }
         let answer: HashMap<String, ModrinthVersion> = client
@@ -94,9 +143,14 @@ async fn lookup_hashes(
 
 /// The update entry for `version`'s main file, unless that file is the one already installed.
 fn update_item(original_filename: &str, current_sha1: &str, version: &ModrinthVersion) -> Option<MigrationUpdateItem> {
+    version_item(original_filename, current_sha1, version).filter(|i| !i.sha1.eq_ignore_ascii_case(current_sha1))
+}
+
+/// The entry that would put `version`'s main file in place of `original_filename`.
+fn version_item(original_filename: &str, current_sha1: &str, version: &ModrinthVersion) -> Option<MigrationUpdateItem> {
     let file = version.files.iter().find(|f| f.primary).or_else(|| version.files.first())?;
     let sha1 = file.hashes.get("sha1").cloned().unwrap_or_default();
-    if sha1.is_empty() || sha1.eq_ignore_ascii_case(current_sha1) {
+    if sha1.is_empty() {
         return None;
     }
     Some(MigrationUpdateItem {
@@ -106,6 +160,48 @@ fn update_item(original_filename: &str, current_sha1: &str, version: &ModrinthVe
         download_url: file.url.clone(),
         sha1,
         size: file.size,
+        project_id: version.project_id.clone(),
+        version_id: version.id.clone(),
+        version_number: version.version_number.clone(),
+        version_type: version.version_type.clone(),
+        current_sha1: current_sha1.to_string(),
+    })
+}
+
+/// Which Modrinth version each hash is, keyed by hash; unknown hashes are missing. A failed request is an error.
+pub async fn lookup_installed(
+    client: &reqwest::Client,
+    hashes: &[String],
+) -> Result<HashMap<String, InstalledVersion>, ModpackError> {
+    let found = lookup_hashes(client, "version_files", hashes, None).await?;
+    Ok(found
+        .into_iter()
+        .map(|(sha1, v)| {
+            let installed = InstalledVersion {
+                project_id: v.project_id,
+                version_id: v.id,
+                version_number: v.version_number,
+                sha1: sha1.clone(),
+            };
+            (sha1, installed)
+        })
+        .collect())
+}
+
+/// Fetches one version by id, as the replacement of `original_filename`.
+pub async fn fetch_version(
+    client: &reqwest::Client,
+    version_id: &str,
+    original_filename: &str,
+    current_sha1: &str,
+) -> Result<FetchedVersion, ModpackError> {
+    let version: ModrinthVersion = crate::workshop::get_version(client, version_id).await?;
+    let item = version_item(original_filename, current_sha1, &version);
+    Ok(FetchedVersion {
+        project_id: version.project_id,
+        game_versions: version.game_versions,
+        loaders: version.loaders,
+        item,
     })
 }
 
@@ -160,7 +256,7 @@ pub async fn plan_stack_migration(
             continue;
         };
         let fits_version = installed.game_versions.iter().any(|v| v == target_version);
-        let fits_loader = installed.loaders.iter().any(|l| l.eq_ignore_ascii_case(target_loader));
+        let fits_loader = installed.loaders.iter().any(|l| compatible_loaders(target_loader).contains(&l.to_lowercase()));
         if fits_version && fits_loader {
             plan.compatible_unchanged.push(filename);
         } else if let Some(item) = latest.get(&sha1).and_then(|v| update_item(&filename, &sha1, v)) {
@@ -172,33 +268,54 @@ pub async fn plan_stack_migration(
     Ok(plan)
 }
 
-/// Looks up the named mods on Modrinth by file hash, in one request, and returns those with a newer file for the
-/// instance's own Minecraft version and loader. Files Modrinth does not know, or that cannot be read, are skipped.
+/// What a batch update check found. `unchecked` names the files it could not check: unreadable, or unknown to Modrinth.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ModUpdateCheck {
+    pub updates: Vec<MigrationUpdateItem>,
+    pub unchecked: Vec<String>,
+}
+
+/// Looks up the named mods on Modrinth by file hash and finds those with a newer file for the instance's own
+/// Minecraft version and loader.
 pub async fn check_mod_updates(
     client: &reqwest::Client,
     mods_dir: &Path,
     filenames: &[String],
     mc_version: &str,
     loader: &str,
-) -> Result<Vec<MigrationUpdateItem>, ModpackError> {
-    let mods: Vec<(&String, String)> = filenames
-        .iter()
-        .filter_map(|name| sha1_of_file(&mods_dir.join(name)).map(|sha1| (name, sha1)))
-        .collect();
-    if mods.is_empty() {
-        return Ok(Vec::new());
-    }
-    let hashes: Vec<String> = mods.iter().map(|(_, h)| h.clone()).collect();
+) -> Result<ModUpdateCheck, ModpackError> {
+    let mods: Vec<(&str, Option<String>)> =
+        filenames.iter().map(|name| (name.as_str(), sha1_of_file(&mods_dir.join(name)))).collect();
+    let hashes: Vec<String> = mods.iter().filter_map(|(_, h)| h.clone()).collect();
+    let known = lookup_hashes(client, "version_files", &hashes, None).await?;
     let latest = lookup_hashes(client, "version_files/update", &hashes, Some((loader, mc_version))).await?;
-    Ok(mods
-        .into_iter()
-        .filter_map(|(name, sha1)| latest.get(&sha1).and_then(|v| update_item(name, &sha1, v)))
-        .collect())
+    Ok(sort_update_check(mods, &known, &latest))
+}
+
+fn sort_update_check(
+    mods: Vec<(&str, Option<String>)>,
+    known: &HashMap<String, ModrinthVersion>,
+    latest: &HashMap<String, ModrinthVersion>,
+) -> ModUpdateCheck {
+    let mut check = ModUpdateCheck::default();
+    for (name, sha1) in mods {
+        match sha1.filter(|h| known.contains_key(h)) {
+            Some(sha1) => check.updates.extend(latest.get(&sha1).and_then(|v| update_item(name, &sha1, v))),
+            None => check.unchecked.push(name.to_string()),
+        }
+    }
+    check
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quilt_also_accepts_fabric_mods() {
+        assert_eq!(compatible_loaders("Quilt"), ["quilt", "fabric"]);
+        assert_eq!(compatible_loaders("Forge"), ["forge"]);
+    }
 
     #[test]
     fn test_migration_plan_empty_dir() {
@@ -222,6 +339,22 @@ mod tests {
 
     fn version(json: &str) -> ModrinthVersion {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn update_check_lists_unreadable_and_unknown_files_apart() {
+        let v = || version(r#"{"files":[{"url":"u","filename":"new.jar","size":1,"hashes":{"sha1":"new"}}]}"#);
+        let known = HashMap::from([("old".to_string(), v()), ("same".to_string(), v())]);
+        let latest = HashMap::from([("old".to_string(), v())]);
+        let mods = vec![
+            ("old.jar", Some("old".into())),
+            ("same.jar", Some("same".into())),
+            ("manual.jar", Some("manual".into())),
+            ("broken.jar", None),
+        ];
+        let check = sort_update_check(mods, &known, &latest);
+        assert_eq!(check.updates.iter().map(|u| u.original_filename.as_str()).collect::<Vec<_>>(), ["old.jar"]);
+        assert_eq!(check.unchecked, ["manual.jar", "broken.jar"]);
     }
 
     #[test]

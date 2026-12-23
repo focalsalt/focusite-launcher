@@ -372,6 +372,8 @@ pub fn run() {
             commands::workshop::instance_plan_stack_migration,
             commands::workshop::instance_check_mod_updates,
             commands::workshop::instance_apply_mod_updates,
+            commands::workshop::mod_lookup_by_file,
+            commands::workshop::mod_replace_version,
             commands::workshop::instance_execute_stack_migration,
             commands::world::list_instance_worlds_cmd,
             commands::world::rename_instance_world_cmd,

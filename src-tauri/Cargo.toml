@@ -32,7 +32,7 @@ chrono.workspace = true
 uuid.workspace = true
 dotenvy.workspace = true
 reqwest.workspace = true
-# Folder watching for the instance lists (see focal-docs/plans/16-instance_files_refresh.md).
+# Folder watching for the instance lists (see focal-docs/archive/plans/16-instance_files_refresh.md).
 notify = "8"
 notify-debouncer-mini = "0.6"
 

@@ -105,6 +105,12 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
 
   const totalSize = calculateTotalDownloadSize();
 
+  const disabledBadge = (
+    <Badge variant="outline" className="border-warning-500/40 text-warning-400 text-3xs">
+      <AlertTriangle className="w-3 h-3 mr-1" /> {t.installPlan.installedDisabled}
+    </Badge>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-6 bg-slate-900 border-white/10 text-white rounded-xl shadow-2xl">
@@ -158,7 +164,9 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {item.already_installed ? (
+                      {item.installed_disabled ? (
+                        disabledBadge
+                      ) : item.already_installed ? (
                         <Badge variant="outline" className="border-success-500/40 text-success-400 text-3xs">
                           <CheckCircle2 className="w-3 h-3 mr-1" /> {t.installPlan.exists}
                         </Badge>
@@ -196,7 +204,9 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        {dep.already_installed ? (
+                        {dep.installed_disabled ? (
+                        disabledBadge
+                      ) : dep.already_installed ? (
                           <Badge variant="outline" className="border-success-500/40 text-success-400 text-3xs">
                             <CheckCircle2 className="w-3 h-3 mr-1" /> {t.installPlan.existsNoDownload}
                           </Badge>
@@ -242,7 +252,9 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                           </span>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          {opt.already_installed ? (
+                          {opt.installed_disabled ? (
+                            disabledBadge
+                          ) : opt.already_installed ? (
                             <Badge variant="outline" className="border-success-500/40 text-success-400 text-3xs">
                               {t.workshop.installed}
                             </Badge>

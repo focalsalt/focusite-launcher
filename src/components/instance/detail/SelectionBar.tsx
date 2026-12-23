@@ -68,6 +68,8 @@ interface SelectionBarProps {
   onDisable?: () => void;
   /** Only for lists whose entries can be checked for newer versions. */
   onCheckUpdates?: () => void | Promise<void>;
+  /** Why checking for updates is off right now. */
+  updatesLockedHint?: string;
   onDelete: () => void | Promise<void>;
   /** Why deleting is off right now (shown as a hint); omitted when deleting is allowed. */
   deleteLockedHint?: string;
@@ -83,6 +85,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
   onEnable,
   onDisable,
   onCheckUpdates,
+  updatesLockedHint,
   onDelete,
   deleteLockedHint,
 }) => {
@@ -160,10 +163,13 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
                 </Button>
               )}
               {onCheckUpdates && (
-                <Button variant="outline" size="sm" disabled={none || checking} onClick={() => void runCheck()} className="h-8 border-white/10 bg-white/5 text-xs hover:bg-white/10">
-                  <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
-                  {checking ? t.selection.updatesChecking : t.selection.checkUpdates}
-                </Button>
+                <Tip label={updatesLockedHint}>
+                  {/* A disabled button gets no pointer events; pointer-events-none lets the Tip wrapper see the hover. */}
+                  <Button variant="outline" size="sm" disabled={none || checking || !!updatesLockedHint} onClick={() => void runCheck()} className={`h-8 border-white/10 bg-white/5 text-xs hover:bg-white/10 ${updatesLockedHint ? "pointer-events-none" : ""}`}>
+                    <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
+                    {checking ? t.selection.updatesChecking : t.selection.checkUpdates}
+                  </Button>
+                </Tip>
               )}
               <span title={deleteLockedHint}>
                 <Button variant="outline" size="sm" disabled={none || !!deleteLockedHint} onClick={() => setConfirming(true)} className="h-8 border-red-500/30 bg-red-500/10 text-xs text-red-300 hover:bg-red-500/20">
