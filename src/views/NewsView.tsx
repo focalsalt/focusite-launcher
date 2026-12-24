@@ -13,6 +13,7 @@ import { PullToRefresh } from "@/components/ui/PullToRefresh";
 import { toast } from "@/lib/toast";
 import { useI18n } from "@/i18n";
 import { Tip } from "@/components/ui/tooltip";
+import { clickable } from "@/lib/clickable";
 
 const NEWS_SUB_NAV_ORDER: Record<NewsSubNav, number> = {
   official: 0,
@@ -213,7 +214,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ subNav, direction: direction
                   key={item.id}
                   whileHover={{ y: -4 }}
                   transition={{ duration: DURATION.base }}
-                  onClick={() => void openExternal(item.readMoreLink)}
+                  {...clickable(() => void openExternal(item.readMoreLink))}
                   className="group cursor-pointer flex flex-col rounded-2xl border border-white/10 bg-slate-900/60 hover:border-brand-light/50 hover:bg-slate-900/90 transition-all duration-200 overflow-hidden shadow-xl"
                 >
                   {/* Hero 橫幅大圖 */}
@@ -306,7 +307,7 @@ export const NewsView: React.FC<NewsViewProps> = ({ subNav, direction: direction
                   key={patch.id}
                   whileHover={{ y: -4 }}
                   transition={{ duration: DURATION.base }}
-                  onClick={() => setSelectedPatch(patch)}
+                  {...clickable(() => setSelectedPatch(patch))}
                   className="group cursor-pointer flex flex-col rounded-2xl border border-white/10 bg-slate-900/60 hover:border-brand-light/50 hover:bg-slate-900/90 transition-all duration-200 overflow-hidden shadow-xl"
                 >
                   {/* Hero 橫幅大圖 */}

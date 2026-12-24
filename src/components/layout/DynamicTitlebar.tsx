@@ -38,6 +38,7 @@ const InstanceSearchBox: React.FC = () => {
           value={query}
           onChange={(e) => setInstanceSearch(e.target.value)}
           placeholder={t.shell.searchInstances}
+          aria-label={t.shell.searchInstances}
           className="pl-9 h-8 rounded-xl"
         />
       </div>
@@ -169,13 +170,15 @@ function SubNav<T extends string>({
 }) {
   const pill = useSlidingIndicator(active);
   return (
-    <div className="relative flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
+    <div role="tablist" className="relative flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
       <SlidingIndicator box={pill.box} className="top-1 bottom-1 rounded-lg bg-brand shadow-sm shadow-brand/30" />
       {items.map((item) => (
         <button
           key={item.id}
           ref={pill.register(item.id)}
           type="button"
+          role="tab"
+          aria-selected={active === item.id}
           onClick={() => onChange(item.id)}
           className={cn(
             "relative rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",

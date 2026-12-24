@@ -447,6 +447,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
               <button
                 type="button"
                 onClick={() => setShowApiKey(!showApiKey)}
+                aria-label={showApiKey ? t.settings.hideKey : t.settings.showKey}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-200"
               >
                 {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

@@ -41,14 +41,14 @@ export const InlineInstanceName: React.FC<InlineInstanceNameProps> = ({ name, bu
   };
 
   return (
-    <h1 className="text-xl font-black tracking-tight text-white drop-shadow-md">
+    <h1 className="text-xl font-black tracking-tight text-white drop-shadow-md [&_div]:min-w-0">
       {draft === null ? (
-        <Tip label={t.inst.renameAttr}>
+        <Tip label={t.inst.renameAttr} className="max-w-full">
           <button
             type="button"
             onClick={start}
             aria-label={t.inst.renameAttr}
-            className="-mx-1.5 rounded-md px-1.5 text-left transition-colors hover:bg-white/10"
+            className="-mx-1.5 min-w-0 truncate rounded-md px-1.5 text-left transition-colors hover:bg-white/10"
           >
             {name}
           </button>

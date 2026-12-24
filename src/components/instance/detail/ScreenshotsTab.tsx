@@ -17,6 +17,7 @@ import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useLastValue } from "@/lib/useExitMount";
 import { cn } from "@/lib/utils";
+import { clickable } from "@/lib/clickable";
 
 /** Shows a pulsing placeholder until the image has loaded, then fades it in. Only mounted for nearby cards. */
 const ShotImage: React.FC<{ src?: string; alt: string }> = ({ src, alt }) => {
@@ -190,7 +191,10 @@ export const ScreenshotsTab: React.FC<ScreenshotsTabProps> = ({ instance, screen
                         return (
                           <ContextMenu key={sc.path} items={() => shotMenu(sc)}>
                           <motion.div
-                            onClick={() => setCurrentScreenshotIdx(idx)}
+                            {...clickable(() => setCurrentScreenshotIdx(idx))}
+                            tabIndex={distance > 1 ? -1 : 0}
+                            aria-label={sc.name}
+                            aria-current={isCurrent}
                             initial={false}
                             animate={{
                               x: diff * cardW * 0.58,

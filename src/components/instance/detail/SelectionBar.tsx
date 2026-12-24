@@ -172,7 +172,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
                 </Tip>
               )}
               <span title={deleteLockedHint}>
-                <Button variant="outline" size="sm" disabled={none || !!deleteLockedHint} onClick={() => setConfirming(true)} className="h-8 border-red-500/30 bg-red-500/10 text-xs text-red-300 hover:bg-red-500/20">
+                <Button variant="outline" size="sm" disabled={none || !!deleteLockedHint} onClick={() => setConfirming(true)} className="h-8 border-danger-500/30 bg-danger-500/10 text-xs text-danger-300 hover:bg-danger-500/20">
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                   {t.selection.delete}
                 </Button>
@@ -196,7 +196,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
             <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirming(false)} className="text-xs text-slate-400 hover:text-white">
               {t.common.cancel}
             </Button>
-            <Button size="sm" disabled={deleting} onClick={runDelete} className="bg-red-600 text-xs font-semibold text-white hover:bg-red-500">
+            <Button size="sm" disabled={deleting} onClick={runDelete} className="bg-danger-600 text-xs font-semibold text-on-solid hover:bg-danger-700">
               {t.selection.delete}
             </Button>
           </div>
