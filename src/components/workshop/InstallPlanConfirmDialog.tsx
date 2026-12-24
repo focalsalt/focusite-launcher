@@ -23,6 +23,7 @@ import {
 import { InstallPlan, InstallPlanItem } from "@/services/workshopService";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { clickable } from "@/lib/clickable";
 
 interface InstallPlanConfirmDialogProps {
   open: boolean;
@@ -235,7 +236,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                     return (
                       <div
                         key={opt.version_id}
-                        onClick={() => !opt.already_installed && toggleOptional(opt.version_id)}
+                        {...(!opt.already_installed && { ...clickable(() => toggleOptional(opt.version_id)), role: "checkbox", "aria-checked": isChecked })}
                         className={cn(
                           "flex items-center justify-between p-2.5 rounded-lg border text-sm cursor-pointer transition-colors",
                           opt.already_installed ? "bg-white/[0.02] border-white/5 opacity-60 cursor-default" : isChecked ? "bg-brand/10 border-brand/30" : "bg-white/[0.02] border-white/5 hover:bg-white/[0.04]",
@@ -243,6 +244,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <Checkbox
+                            tabIndex={-1}
                             checked={opt.already_installed || isChecked}
                             disabled={opt.already_installed}
                             onCheckedChange={() => toggleOptional(opt.version_id)}

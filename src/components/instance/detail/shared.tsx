@@ -12,6 +12,7 @@ import type { ModSideInfo } from "@/services/instanceService";
 import type { PackFileInfo } from "@/types/navigation";
 import { useI18n } from "@/i18n";
 import { formatMcRange } from "@/lib/mcVersionRange";
+import { clickable } from "@/lib/clickable";
 
 export function FramelessEmptyState({
   icon: Icon,
@@ -105,7 +106,7 @@ export function PackItem({
     effectiveBytes > 1024 * 1024 ? `${sizeMb} MB` : `${(effectiveBytes / 1024).toFixed(1)} KB`;
   return (
     <div
-      onClick={select?.onToggle}
+      {...(select && { ...clickable(select.onToggle), role: "checkbox", "aria-checked": select.checked })}
       className={cn(
         ROW_CLASS,
         select && "cursor-pointer hover:bg-white/[0.06]",
@@ -196,7 +197,7 @@ export const ModItem = React.memo(function ModItem({
     <motion.div variants={collapseVariants} initial="initial" animate="animate" exit="exit" className="overflow-hidden">
     <div className="pb-1.5">
     <div
-      onClick={selectMode ? () => onSelect?.(name) : undefined}
+      {...(selectMode && { ...clickable(() => onSelect?.(name)), role: "checkbox", "aria-checked": !!selected })}
       className={cn(
         ROW_CLASS,
         selectMode && "cursor-pointer hover:bg-white/[0.06]",

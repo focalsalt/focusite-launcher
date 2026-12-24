@@ -55,6 +55,7 @@ import { Tip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { tabReducer } from "@/lib/tabReducer";
 import { instanceSettingsReducer, toSettingsDraft } from "@/lib/instanceSettingsReducer";
+import { clickable } from "@/lib/clickable";
 
 
 // 水平分頁空間索引映射 (六大子分頁)
@@ -371,12 +372,13 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
       </div>
 
       {/* Hero 內部下緣內容：實例資訊與操作按鈕群 */}
-      <div className="relative z-10 flex h-full w-full items-end justify-between px-6 pb-4">
+      <div className="relative z-10 flex h-full w-full items-end justify-between gap-4 px-6 pb-4">
         {/* 左側實例圖示、名稱、版本 */}
-        <div className="flex items-center gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <Tip label={t.inst.changeIconAttr}>
             <div
-              onClick={() => setIsIconModalOpen(true)}
+              {...clickable(() => setIsIconModalOpen(true))}
+              aria-label={t.inst.changeIconAttr}
               className={cn(
                 "group relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-on-solid overflow-hidden cursor-pointer transition-all",
                 instance.hasIcon && instance.iconPath ? "" : "bg-gradient-to-tr from-brand to-brand-dark shadow-xl shadow-brand/30 border border-white/20 hover:border-brand-light/80",
@@ -391,13 +393,13 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               ) : (
                 <Package className="h-7 w-7 drop-shadow transition-transform group-hover:scale-105" />
               )}
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 flex items-center justify-center transition-opacity">
                 <Pencil className="h-4 w-4 text-white drop-shadow" />
               </div>
             </div>
           </Tip>
 
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <InlineInstanceName
               name={instance.name}
               busy={isRunning || isLaunching}
@@ -522,7 +524,7 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
   // 2. 六大子分頁導覽列 (吸頂黏附)
   const tabNavSection = (
     <div className="sticky top-0 z-30 w-full border-b border-white/10 bg-canvas/90 backdrop-blur-xl">
-      <div className="relative flex items-center gap-1 px-6 py-1 overflow-x-auto">
+      <div role="tablist" className="relative flex items-center gap-1 px-6 py-1 overflow-x-auto">
         <SlidingIndicator box={tabLine.box} className="bottom-1 h-0.5 bg-brand-light shadow-[0_0_8px_color-mix(in_srgb,var(--fc-highlight)_80%,transparent)]" />
         {navTabs.map((tab) => {
           const isActive = activeSubTab === tab.id;
@@ -531,6 +533,8 @@ export const InstanceDetailView: React.FC<InstanceDetailViewProps> = ({
               key={tab.id}
               ref={tabLine.register(tab.id)}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => handleSelectSubTab(tab.id)}
               className={cn(
                 "relative flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold transition-colors",

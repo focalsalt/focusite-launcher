@@ -368,8 +368,11 @@ function MainApp() {
                       <InstancesView
                         instances={instances}
                         runningInstances={runningInstances}
+                        launchingInstanceIds={launchingInstanceIds}
                         onInstancesChanged={refreshInstances}
                         onInstanceDuplicated={refreshInstances}
+                        onCreateInstance={handleCreateInstance}
+                        onImportInstance={handleImportInstance}
                         onSelectInstance={(id) => {
                           setSelectedInstanceId(id);
                           showView("instance-detail");
