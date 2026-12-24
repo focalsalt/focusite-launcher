@@ -31,7 +31,8 @@ export const Toaster: React.FC<{ position?: "bottom-right" | "top-center" }> = (
     <div
       className={cn(
         "pointer-events-none fixed z-[10000] flex w-80 flex-col gap-2",
-        top ? "left-1/2 top-4 -translate-x-1/2" : "bottom-4 right-4",
+        // top-13 = 36px WindowBar + 16px gap
+        top ? "left-1/2 top-13 -translate-x-1/2" : "bottom-4 right-4",
       )}
       role="status"
       aria-live="polite"
@@ -56,7 +57,7 @@ export const Toaster: React.FC<{ position?: "bottom-right" | "top-center" }> = (
             <button
               type="button"
               onClick={() => navigator.clipboard?.writeText(item.message).catch(() => {})}
-              aria-label="Copy"
+              aria-label={t.common.copy}
               className="text-slate-400 hover:text-white"
             >
               <Copy className="h-3.5 w-3.5" />

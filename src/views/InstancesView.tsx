@@ -13,6 +13,7 @@ import {
   Copy,
   Trash2,
   Upload,
+  RefreshCw,
   ChevronDown,
   Folder,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import { cn } from "@/lib/utils";
 interface InstancesViewProps {
   instances: MinecraftInstance[];
   runningInstances?: Record<string, RunningInstanceInfo>;
+  launchingInstanceIds?: Record<string, boolean>;
   onSelectInstance: (instanceId: string) => void;
   onLaunchInstance: (instanceId: string) => void;
   onKillInstance?: (instanceId: string) => void;
@@ -50,6 +52,7 @@ interface InstancesViewProps {
 export const InstancesView: React.FC<InstancesViewProps> = ({
   instances,
   runningInstances = {},
+  launchingInstanceIds = {},
   onSelectInstance,
   onLaunchInstance,
   onKillInstance,
@@ -316,6 +319,15 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       <span>
                         {t.common.forceStop(runningInstances[inst.id].pid)}
                       </span>
+                    </Button>
+                  ) : launchingInstanceIds[inst.id] ? (
+                    <Button
+                      size="sm"
+                      disabled
+                      className="flex-1 gap-1.5 bg-brand text-on-solid text-xs font-semibold h-8 rounded-lg shadow-sm shadow-brand/25"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t.inst.launching}</span>
                     </Button>
                   ) : (
                     <Button

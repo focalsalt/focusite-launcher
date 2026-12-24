@@ -368,6 +368,7 @@ function MainApp() {
                       <InstancesView
                         instances={instances}
                         runningInstances={runningInstances}
+                        launchingInstanceIds={launchingInstanceIds}
                         onInstancesChanged={refreshInstances}
                         onInstanceDuplicated={refreshInstances}
                         onSelectInstance={(id) => {
