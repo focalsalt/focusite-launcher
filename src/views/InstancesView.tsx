@@ -14,6 +14,8 @@ import {
   Trash2,
   Upload,
   RefreshCw,
+  Plus,
+  FolderDown,
   ChevronDown,
   Folder,
 } from "lucide-react";
@@ -34,7 +36,7 @@ import { useI18n } from "@/i18n";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { useLastValue } from "@/lib/useExitMount";
-import { useInstanceSearch } from "@/lib/instanceSearch";
+import { setInstanceSearch, useInstanceSearch } from "@/lib/instanceSearch";
 import { cn } from "@/lib/utils";
 
 interface InstancesViewProps {
@@ -42,6 +44,8 @@ interface InstancesViewProps {
   runningInstances?: Record<string, RunningInstanceInfo>;
   launchingInstanceIds?: Record<string, boolean>;
   onSelectInstance: (instanceId: string) => void;
+  onCreateInstance: () => void;
+  onImportInstance: () => void;
   onLaunchInstance: (instanceId: string) => void;
   onKillInstance?: (instanceId: string) => void;
   onInstancesChanged?: () => void;
@@ -54,6 +58,8 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
   runningInstances = {},
   launchingInstanceIds = {},
   onSelectInstance,
+  onCreateInstance,
+  onImportInstance,
   onLaunchInstance,
   onKillInstance,
   onInstancesChanged,
@@ -164,10 +170,23 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
           <p className="text-xs text-slate-400 max-w-sm mb-6">
             {t.instances.emptyDesc}
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Button size="sm" onClick={onCreateInstance} className="gap-1.5 bg-brand hover:bg-brand-hover text-on-solid text-xs font-semibold">
+              <Plus className="h-3.5 w-3.5" />
+              {t.shell.createInstance}
+            </Button>
+            <Button size="sm" variant="outline" onClick={onImportInstance} className="gap-1.5 border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 text-xs">
+              <FolderDown className="h-3.5 w-3.5" />
+              {t.shell.importInstance}
+            </Button>
+          </div>
         </div>
       ) : filtered.length === 0 ? (
         <div className="p-8 text-center rounded-2xl border border-white/10 bg-white/[0.02]">
-          <p className="text-xs text-slate-400">{t.instances.noMatch(searchQuery)}</p>
+          <p className="text-xs text-slate-400 mb-3">{t.instances.noMatch(searchQuery)}</p>
+          <Button size="sm" variant="outline" onClick={() => setInstanceSearch("")} className="border-white/10 bg-white/5 hover:bg-white/10 text-slate-200 text-xs">
+            {t.instances.clearSearch}
+          </Button>
         </div>
       ) : (
         <div className="space-y-4">
@@ -235,10 +254,19 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
             <Card
               className="group relative flex h-full flex-col overflow-hidden border-white/10 bg-white/5 hover:border-brand-light/40 hover:bg-white/[0.07] transition-all cursor-pointer shadow-sm hover:shadow-lg hover:shadow-brand/5"
               onClick={() => onSelectInstance(inst.id)}
+              role="group"
+              aria-label={inst.name}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                // Keys from the buttons inside bubble up here; only the card itself opens the instance.
+                if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+                e.preventDefault();
+                onSelectInstance(inst.id);
+              }}
             >
               <CardHeader className="p-5 pb-3">
                 <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <div className={cn(
                       "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-brand-light group-hover:scale-105 transition-transform overflow-hidden",
                       inst.hasIcon && inst.iconPath ? "" : "bg-gradient-to-tr from-slate-800 to-slate-700 border border-white/10 shadow-inner",
@@ -253,7 +281,7 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                         <Box className="h-6 w-6" />
                       )}
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <CardTitle className="text-base font-bold text-slate-100 group-hover:text-brand-light transition-colors">
                         <button
                           type="button"
@@ -261,7 +289,8 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                             e.stopPropagation();
                             onSelectInstance(inst.id);
                           }}
-                          className="cursor-pointer text-left"
+                          tabIndex={-1}
+                          className="block w-full cursor-pointer truncate text-left"
                         >
                           {inst.name}
                         </button>
@@ -321,14 +350,17 @@ export const InstancesView: React.FC<InstancesViewProps> = ({
                       </span>
                     </Button>
                   ) : launchingInstanceIds[inst.id] ? (
-                    <Button
-                      size="sm"
-                      disabled
-                      className="flex-1 gap-1.5 bg-brand text-on-solid text-xs font-semibold h-8 rounded-lg shadow-sm shadow-brand/25"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>{t.inst.launching}</span>
-                    </Button>
+                    // A disabled button takes no pointer events: without this a second click lands on the card and opens it.
+                    <div className="flex flex-1" onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        size="sm"
+                        disabled
+                        className="flex-1 gap-1.5 bg-brand text-on-solid text-xs font-semibold h-8 rounded-lg shadow-sm shadow-brand/25"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        <span>{t.inst.launching}</span>
+                      </Button>
+                    </div>
                   ) : (
                     <Button
                       size="sm"

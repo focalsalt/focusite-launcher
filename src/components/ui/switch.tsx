@@ -8,16 +8,18 @@ interface SwitchProps {
   onCheckedChange: (checked: boolean) => void;
   className?: string;
   disabled?: boolean;
+  "aria-label"?: string;
 }
 
 export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
-  ({ checked, onCheckedChange, className, disabled = false }, ref) => {
+  ({ checked, onCheckedChange, className, disabled = false, "aria-label": ariaLabel }, ref) => {
     return (
       <button
         ref={ref}
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => onCheckedChange(!checked)}
         className={cn(

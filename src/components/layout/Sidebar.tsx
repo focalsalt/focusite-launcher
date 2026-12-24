@@ -151,7 +151,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [activeKey]);
 
   return (
-    <aside
+    <nav
+      aria-label={t.shell.mainNav}
       ref={asideRef}
       className="relative z-20 flex h-full w-64 flex-col overflow-hidden border-r border-white/10 bg-slate-950/80 backdrop-blur-xl select-none"
     >
@@ -224,7 +225,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onMouseEnter={preloadImportModpackDialog}
                 onClick={onImportInstance}
                 aria-label={t.shell.importInstance}
-                className="flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
+                className="relative flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all after:absolute after:-inset-0.5"
               >
                 <FolderDown className="h-3.5 w-3.5" />
               </button>
@@ -239,7 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onMouseEnter={preloadCreateInstanceDialog}
                 onClick={onCreateInstance}
                 aria-label={t.shell.createNewInstance}
-                className="flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
+                className="relative flex h-5 w-5 items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-white/10 active:scale-95 transition-all after:absolute after:-inset-0.5"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -279,10 +280,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectInstance(inst.id);
-                    onNavigate("instance-detail");
-                  }}
+                  onClick={() => onSelectInstance(inst.id)}
+                  aria-current={isSelected ? "page" : undefined}
                   className={cn(
                     "flex h-[52px] w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-white/5 active:bg-white/10",
                     isSelected ? "bg-white/10 text-slate-100 font-semibold" : "text-slate-400 hover:text-slate-200",
@@ -352,6 +351,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => onNavigate("settings")}
+            aria-current={currentView === "settings" ? "page" : undefined}
             className={cn(
               "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-colors hover:bg-white/5 active:bg-white/10",
               currentView === "settings" ? "bg-white/10 text-slate-100" : "text-slate-400 hover:text-slate-200",
@@ -368,7 +368,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
       </div>
-    </aside>
+    </nav>
   );
 };
 
@@ -390,6 +390,7 @@ function SidebarNavItem({
       <button
         type="button"
         onClick={onClick}
+        aria-current={active ? "page" : undefined}
         className={cn(
           "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-colors hover:bg-white/5 active:bg-white/10",
           active ? "bg-white/10 text-slate-100" : "text-slate-400 hover:text-slate-200",

@@ -63,8 +63,8 @@ export const UnconfiguredFolders: React.FC<UnconfiguredFoldersProps> = ({ folder
             aria-label={t.shell.unconfiguredFolders}
             className={
               pending.length > 0
-                ? "flex h-5 w-5 items-center justify-center rounded-md text-warning-400 hover:bg-warning-500/10 active:scale-95 transition-all"
-                : "flex h-5 w-5 items-center justify-center rounded-md text-slate-500 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
+                ? "relative flex h-5 w-5 items-center justify-center rounded-md text-warning-400 hover:bg-warning-500/10 active:scale-95 transition-all after:absolute after:-inset-0.5"
+                : "relative flex h-5 w-5 items-center justify-center rounded-md text-slate-500 hover:text-white hover:bg-white/10 active:scale-95 transition-all after:absolute after:-inset-0.5"
             }
           >
             <AlertTriangle className="h-3.5 w-3.5" />

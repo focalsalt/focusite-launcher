@@ -73,7 +73,7 @@ function useApplyWithDependencies(instanceId: string) {
 function ErrorText({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="alert" className="break-all text-xs text-red-300">
+    <p role="alert" className="break-all text-xs text-danger-300">
       {message}
     </p>
   );

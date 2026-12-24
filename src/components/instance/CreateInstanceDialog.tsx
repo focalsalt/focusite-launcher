@@ -243,6 +243,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
       open={isOpen}
       onOpenChange={(open) => !open && onClose()}
       preventBackdropClose={true}
+      closeOnEscape={!isSubmitting}
     >
       <DialogContent className="max-w-3xl border-white/10 bg-slate-900/98 text-slate-100 backdrop-blur-2xl p-0 overflow-hidden shadow-2xl">
         {/* 隱藏的圖示檔案輸入項 */}
@@ -328,7 +329,7 @@ export const CreateInstanceDialog: React.FC<CreateInstanceDialogProps> = ({
                             type="button"
                             onClick={handleClearIcon}
                             aria-label={t.create.removeIcon}
-                            className="flex h-4 w-4 items-center justify-center rounded-full bg-danger-500/90 text-on-solid shadow hover:bg-danger-600 transition-colors"
+                            className="relative after:absolute after:-inset-1 flex h-4 w-4 items-center justify-center rounded-full bg-danger-500/90 text-on-solid shadow hover:bg-danger-600 transition-colors"
                           >
                             <X className="h-2.5 w-2.5" />
                           </button>

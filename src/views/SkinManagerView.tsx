@@ -40,6 +40,7 @@ import { SlidingIndicator, useSlidingIndicator } from "@/components/ui/sliding-i
 import { cn } from "@/lib/utils";
 import { tabReducer } from "@/lib/tabReducer";
 import { createSkinPreview, skinPreviewReducer, skinProfileReducer } from "@/lib/skinReducers";
+import { clickable } from "@/lib/clickable";
 
 type AnimationMode = "idle" | "walk" | "run";
 
@@ -368,7 +369,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
 
               {/* 底部拖曳說明與保存/重設操作列 (固定高度，不造成卡片外擴) */}
               <div className="w-full shrink-0 mt-1">
-                <p className="text-3xs text-slate-300 text-center pb-1">
+                <p className="text-3xs text-slate-200 text-center pb-1">
                   {t.skin.dragHint}
                 </p>
 
@@ -447,6 +448,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     </span>
                   </div>
                   <Switch
+                    aria-label={t.skin.autoRotate}
                     checked={autoRotate}
                     onCheckedChange={setAutoRotate}
                   />
@@ -460,6 +462,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                     </span>
                   </div>
                   <Switch
+                    aria-label={t.skin.elytraMode}
                     checked={backEquipment === "elytra"}
                     onCheckedChange={(checked) =>
                       setBackEquipment(checked ? "elytra" : "cape")
@@ -552,7 +555,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                         {/* 上傳卡片 */}
                         <div
-                          onClick={() => fileInputRef.current?.click()}
+                          {...clickable(() => fileInputRef.current?.click())}
                           onDragOver={(e) => {
                             e.preventDefault();
                             setIsDragOver(true);
@@ -588,11 +591,12 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                             return (
                               <div
                                 key={skin.id}
-                                onClick={() => {
+                                {...clickable(() => {
                                   if (skin.blobUrl) {
                                     dispatchPreview({ type: "selectSkin", url: skin.blobUrl, model: "auto-detect" });
                                   }
-                                }}
+                                })}
+                                aria-pressed={isSelected}
                                 className={cn(
                                   "group relative flex flex-col justify-between p-3 rounded-xl border transition-all cursor-pointer min-h-[120px]",
                                   isSelected ? "border-brand-light bg-brand/15 shadow-md shadow-brand/15" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]",
@@ -671,9 +675,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                           return (
                             <div
                               key={defSkin.id}
-                              onClick={() => {
-                                dispatchPreview({ type: "selectSkin", url: defSkin.texturePath, model: defSkin.model });
-                              }}
+                              {...clickable(() => dispatchPreview({ type: "selectSkin", url: defSkin.texturePath, model: defSkin.model }))}
+                              aria-pressed={isSelected}
                               className={cn(
                                 "group relative flex flex-col justify-between p-3 rounded-xl border transition-all cursor-pointer min-h-[120px]",
                                 isSelected ? "border-brand-light bg-brand/15 shadow-md shadow-brand/15" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]",
@@ -755,7 +758,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                           {/* 不裝備披風選項 */}
                           <div
-                            onClick={() => dispatchPreview({ type: "selectCape", url: "" })}
+                            {...clickable(() => dispatchPreview({ type: "selectCape", url: "" }))}
+                            aria-pressed={!previewCapeUrl}
                             className={cn(
                               "group relative flex flex-col justify-between p-3.5 rounded-xl border transition-all cursor-pointer min-h-[120px]",
                               !previewCapeUrl ? "border-brand-light bg-brand/15 shadow-md shadow-brand/15" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]",
@@ -805,7 +809,8 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                               <Tooltip key={cape.id} className="flex w-full min-w-0">
                                 <TooltipTrigger asChild className="flex w-full min-w-0">
                                   <div
-                                    onClick={() => dispatchPreview({ type: "selectCape", url: cape.url })}
+                                    {...clickable(() => dispatchPreview({ type: "selectCape", url: cape.url }))}
+                                    aria-pressed={isSelected}
                                     className={cn(
                                       "group relative flex flex-col justify-between p-3.5 rounded-xl border transition-all cursor-pointer min-h-[120px] w-full",
                                       isSelected ? "border-brand-light bg-brand/15 shadow-md shadow-brand/15" : "border-white/10 bg-white/[0.02] hover:bg-white/[0.05]",
