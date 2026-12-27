@@ -3,6 +3,8 @@ import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { instanceService } from "@/services/instanceService";
 import { MinecraftInstance } from "@/types/navigation";
 import { useI18n } from "@/i18n";
@@ -49,6 +51,7 @@ export const DuplicateInstanceDialog: React.FC<DuplicateInstanceDialogProps> = (
   };
 
   return (
+    <>
     <Dialog open={!!instance} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onClose={onClose} className="max-w-md">
         <DialogHeader>
@@ -90,5 +93,9 @@ export const DuplicateInstanceDialog: React.FC<DuplicateInstanceDialogProps> = (
         </form>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={busy} title={t.inst.duplicateTitle} description={name}>
+      <Progress label={t.inst.duplicating} />
+    </ProgressDialog>
+    </>
   );
 };

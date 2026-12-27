@@ -81,7 +81,10 @@ pub async fn launch_instance(
     .await;
     if let Err(e) = &result {
         // The one failure exit: no `?` inside start_instance can leave the log without its ending line.
-        console::emit_error(&app_handle, &instance_id, e.clone());
+        // A cancel is what the user asked for, not an error of this launch.
+        if e != super::import_support::CANCELLED_MESSAGE {
+            console::emit_error(&app_handle, &instance_id, e.clone());
+        }
         emit_status(&app_handle, &instance_id, "stopped", None, None);
     }
     result
@@ -200,10 +203,12 @@ fn manifest_arguments(
     versions_dir: &Path,
 ) -> Result<Vec<String>, String> {
     let version_file = |id: &str| app_data.join("versions").join(id).join(format!("{}.json", id));
-    let manifest_path = super::provisioning::loader_profile_id(config)
-        .map(|id| version_file(&id))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| versions_dir.join(format!("{}.json", config.version)));
+    let manifest_path = match super::provisioning::loader_profile_id(config).map(|id| version_file(&id)) {
+        // Never fall back to the plain game: it would open a modded world without its mods.
+        Some(profile) if !profile.is_file() => return Err(format!("E_LOADER_NO_PROFILE: {}", profile.display())),
+        Some(profile) => profile,
+        None => versions_dir.join(format!("{}.json", config.version)),
+    };
 
     let mut manifest = if manifest_path.is_file() {
         read_manifest(&manifest_path)?
@@ -287,7 +292,7 @@ async fn start_instance(
 
     // 3. Ensure all instance assets, libraries, client core, and Java runtime are provisioned
     lease.set_purpose(Purpose::Provisioning);
-    let java_path = match super::provisioning::ensure_instance_provisioned(
+    let java_path = match super::provisioning::provision_cancellable(
         &super::provisioning::TauriSink::new(&app_handle, &instance_id),
         &instance_id,
         &instance_config,
@@ -299,22 +304,8 @@ async fn start_instance(
             lease.set_purpose(Purpose::Launching);
             p
         }
-        Err(e) => {
-            // Terminal event so the install modal can close.
-            let _ = app_handle.emit(
-                "instance-install-progress",
-                super::provisioning::InstanceProvisionProgressPayload {
-                    instance_id: instance_id.clone(),
-                    step: "error".into(),
-                    message: e.clone(),
-                    current: 0,
-                    total: 0,
-                    percentage: 0.0,
-                    speed_bytes_per_sec: 0,
-                },
-            );
-            return Err(format!("E_PREPARE_FAILED: {}", e));
-        }
+        Err(e) if e == super::import_support::CANCELLED_MESSAGE => return Err(e),
+        Err(e) => return Err(format!("E_PREPARE_FAILED: {}", e)),
     };
 
     // Sign in before anything reaches the console, so a refused account leaves only the failure line.

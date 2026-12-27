@@ -19,6 +19,7 @@ use sha1::{Digest, Sha1};
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
+use super::import_support::{JobSession, WORKSHOP_PROGRESS_EVENT};
 use super::instance::{
     instance_root, is_instance_busy, read_instance_config, validate_safe_id,
 };
@@ -248,6 +249,8 @@ pub async fn workshop_execute_install_plan(
     project_type: String,
     items_to_download: Vec<focusite_modpacks::workshop::InstallPlanItem>,
     world: Option<String>,
+    job_id: Option<String>,
+    app: AppHandle,
 ) -> Result<usize, String> {
     validate_safe_id(&instance_id)?;
     // Adding files is allowed while the game runs; the game only reads them at startup.
@@ -310,7 +313,10 @@ pub async fn workshop_execute_install_plan(
     }
 
     if !download_tasks.is_empty() {
-        if let Err(e) = downloader.download_batch(download_tasks, None).await {
+        let job = JobSession::for_app(app, WORKSHOP_PROGRESS_EVENT, job_id);
+        let total = download_tasks.len() as u64;
+        job.emit("download", "", 0, total);
+        if let Err(e) = downloader.download_batch_each(download_tasks, None, |done| job.emit("download", "", done, total)).await {
             let _ = std::fs::remove_dir_all(&temp_cache_dir);
             return Err(format!("E_MOD_DOWNLOAD_FAILED: {}", e));
         }
@@ -553,10 +559,12 @@ fn check_target(
 }
 
 /// Downloads every item into `stage` and checks its SHA-1; any failure is an error.
-async fn stage_files(items: &[MigrationUpdateItem], stage: &Path) -> Result<Vec<PathBuf>, String> {
+async fn stage_files(items: &[MigrationUpdateItem], stage: &Path, job: &JobSession) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(stage).map_err(super::ctx("E_TEMP_FOLDER_CREATE_FAILED"))?;
     let downloader = Downloader::default();
     let mut staged = Vec::new();
+    let total = items.len() as u64;
+    job.emit("download", "", 0, total);
     for (i, item) in items.iter().enumerate() {
         // Numbered, so two items with one file name cannot overwrite each other here.
         let dest = stage.join(format!("{i}.jar"));
@@ -565,6 +573,7 @@ async fn stage_files(items: &[MigrationUpdateItem], stage: &Path) -> Result<Vec<
             .await
             .map_err(|e| format!("E_MIGRATION_DOWNLOAD_FAILED: {}: {}", item.mod_name, e))?;
         staged.push(dest);
+        job.emit("download", "", staged.len() as u64, total);
     }
     Ok(staged)
 }
@@ -688,6 +697,7 @@ async fn change_mod_versions(
     instance_id: &str,
     folder: &str,
     choices: &[ModVersionChoice],
+    job: &JobSession,
 ) -> Result<ModUpdateResult, String> {
     let mut named = std::collections::HashSet::new();
     for choice in choices {
@@ -727,7 +737,7 @@ async fn change_mod_versions(
 
     let stage = std::env::temp_dir().join(format!("fc_modupd_{}", uuid::Uuid::new_v4()));
     let result = async {
-        let staged = stage_files(&items, &stage).await?;
+        let staged = stage_files(&items, &stage, job).await?;
         // The folder may have changed while downloading.
         ensure_unchanged(&dir, choices).await?;
         check_name_conflicts(&dir, &swaps)?;
@@ -761,11 +771,17 @@ pub async fn mod_replace_version(
     filename: String,
     version_id: String,
     sha1: String,
+    job_id: Option<String>,
+    app: AppHandle,
 ) -> Result<(), String> {
+    let job = JobSession::for_app(app, WORKSHOP_PROGRESS_EVENT, job_id);
+    replace_version(instance_id, folder, ModVersionChoice { filename, version_id, sha1 }, &job).await
+}
+
+async fn replace_version(instance_id: String, folder: String, choice: ModVersionChoice, job: &JobSession) -> Result<(), String> {
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("mod-update"))?;
-    let choice = ModVersionChoice { filename, version_id, sha1 };
-    let result = change_mod_versions(&instance_id, &folder, std::slice::from_ref(&choice)).await?;
+    let result = change_mod_versions(&instance_id, &folder, std::slice::from_ref(&choice), job).await?;
     match result.failed.first() {
         Some(name) => Err(format!("E_MOD_UPDATE_FAILED: {}", name)),
         None => Ok(()),
@@ -775,10 +791,19 @@ pub async fn mod_replace_version(
 /// Replaces mods with the versions the user confirmed. The backend fetches each version again and checks it belongs
 /// to the installed project, so the caller cannot choose what gets downloaded.
 #[tauri::command]
-pub async fn instance_apply_mod_updates(instance_id: String, items: Vec<ModVersionChoice>) -> Result<ModUpdateResult, String> {
+pub async fn instance_apply_mod_updates(
+    instance_id: String,
+    items: Vec<ModVersionChoice>,
+    job_id: Option<String>,
+    app: AppHandle,
+) -> Result<ModUpdateResult, String> {
+    apply_mod_updates(instance_id, items, &JobSession::for_app(app, WORKSHOP_PROGRESS_EVENT, job_id)).await
+}
+
+async fn apply_mod_updates(instance_id: String, items: Vec<ModVersionChoice>, job: &JobSession) -> Result<ModUpdateResult, String> {
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("mod-update"))?;
-    change_mod_versions(&instance_id, "mods", &items).await
+    change_mod_versions(&instance_id, "mods", &items, job).await
 }
 
 /// A custom loader has no Modrinth metadata, so mods are left exactly as they are.
@@ -801,6 +826,8 @@ pub async fn instance_execute_stack_migration(
     target_loader: String,
     target_loader_version: Option<String>,
     _untrusted_plan: MigrationPlan,
+    job_id: Option<String>,
+    app: AppHandle,
 ) -> Result<super::instance::InstanceSummaryDto, String> {
     validate_safe_id(&instance_id)?;
     let _lease = super::instance::acquire_lease(&instance_id, focusite_core::lease::Purpose::Other("migration"))?;
@@ -841,6 +868,9 @@ pub async fn instance_execute_stack_migration(
     let downloader = Downloader::default();
     let mut staged_downloads = Vec::new();
 
+    let job = JobSession::for_app(app, WORKSHOP_PROGRESS_EVENT, job_id);
+    let total = verified_plan.upgradable.len() as u64;
+    job.emit("download", "", 0, total);
     for up in &verified_plan.upgradable {
         let safe_new_name = sanitize_safe_package_filename(&up.new_filename)?;
         let safe_orig_name = sanitize_safe_package_filename(&up.original_filename)?;
@@ -862,6 +892,7 @@ pub async fn instance_execute_stack_migration(
         }
 
         staged_downloads.push((safe_orig_name, safe_new_name, stage_dest));
+        job.emit("download", "", staged_downloads.len() as u64, total);
     }
 
     // Now commit file changes atomically using a rollback journal
@@ -1256,7 +1287,7 @@ mod tests {
                 }
             });
             let stage = temp_dir();
-            let err = stage_files(&[update("a.jar", &url)], &stage).await.unwrap_err();
+            let err = stage_files(&[update("a.jar", &url)], &stage, &JobSession::new(None, None)).await.unwrap_err();
             assert!(err.starts_with("E_MIGRATION_DOWNLOAD_FAILED"), "{err}");
             assert!(!stage.join("0.jar").exists());
         }
@@ -1268,9 +1299,9 @@ mod tests {
         let id = format!("fc-lease-{}", uuid::Uuid::new_v4());
         for purpose in [Purpose::Running, Purpose::Launching, Purpose::Provisioning] {
             let _held = super::super::instance::acquire_lease(&id, purpose).unwrap();
-            let single = mod_replace_version(id.clone(), "mods".into(), "a.jar".into(), "V".into(), "x".into()).await;
+            let single = replace_version(id.clone(), "mods".into(), ModVersionChoice { filename: "a.jar".into(), version_id: "V".into(), sha1: "x".into() }, &JobSession::new(None, None)).await;
             assert_eq!(single.unwrap_err(), "E_INSTANCE_BUSY");
-            assert_eq!(instance_apply_mod_updates(id.clone(), Vec::new()).await.unwrap_err(), "E_INSTANCE_BUSY");
+            assert_eq!(apply_mod_updates(id.clone(), Vec::new(), &JobSession::new(None, None)).await.unwrap_err(), "E_INSTANCE_BUSY");
         }
     }
 
@@ -1285,7 +1316,7 @@ mod tests {
         };
         // The instance does not exist: the batch is refused before any folder is read.
         let items = vec![choice("a.jar", "2"), choice("A.jar", "3")];
-        let err = instance_apply_mod_updates(id, items).await.unwrap_err();
+        let err = apply_mod_updates(id, items, &JobSession::new(None, None)).await.unwrap_err();
         assert!(err.starts_with("E_MOD_NAME_CONFLICT"), "{err}");
     }
 

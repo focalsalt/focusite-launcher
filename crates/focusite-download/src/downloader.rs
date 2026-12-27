@@ -141,6 +141,8 @@ impl Downloader {
         static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let temp_dest = PathBuf::from(format!("{}.{}-{}.download", dest.to_string_lossy(), std::process::id(), n));
+        // A cancelled install drops this future mid-download; after the rename there is nothing left to remove.
+        let _temp = RemoveOnDrop(temp_dest.clone());
         let candidates = self.get_candidate_urls(url);
         let mut last_error = None;
 
@@ -379,6 +381,16 @@ impl Downloader {
         tasks: Vec<DownloadTask>,
         progress_tx: Option<mpsc::Sender<DownloadProgress>>,
     ) -> Result<usize, DownloadError> {
+        self.download_batch_each(tasks, progress_tx, |_| {}).await
+    }
+
+    /// `download_batch` that also calls `on_done` with the number of files finished so far, after each one.
+    pub async fn download_batch_each(
+        &self,
+        tasks: Vec<DownloadTask>,
+        progress_tx: Option<mpsc::Sender<DownloadProgress>>,
+        mut on_done: impl FnMut(u64) + Send,
+    ) -> Result<usize, DownloadError> {
         let total = tasks.len();
         let semaphore = Arc::new(Semaphore::new(self.concurrency_limit));
         let mut join_set = tokio::task::JoinSet::new();
@@ -410,7 +422,10 @@ impl Downloader {
         let mut completed = 0;
         while let Some(res) = join_set.join_next().await {
             match res {
-                Ok(Ok(())) => completed += 1,
+                Ok(Ok(())) => {
+                    completed += 1;
+                    on_done(completed as u64);
+                }
                 Ok(Err(e)) => return Err(e),
                 Err(e) => return Err(DownloadError::Io(std::io::Error::other(e.to_string()))),
             }
@@ -421,9 +436,69 @@ impl Downloader {
     }
 }
 
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_batch_counts_each_finished_file() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx").await;
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("fc_count_{}", std::process::id()));
+        let tasks = ["a", "b"]
+            .map(|n| DownloadTask {
+                url: format!("http://{addr}/{n}"),
+                destination: dir.join(n).to_string_lossy().to_string(),
+                expected_sha1: None,
+                expected_size: Some(1),
+            })
+            .to_vec();
+        let mut counts = Vec::new();
+        Downloader::default().download_batch_each(tasks, None, |done| counts.push(done)).await.unwrap();
+        assert_eq!(counts, [1, 2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dropping_a_download_leaves_no_temp_file() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nxxxxx").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!("fc_drop_{}", std::process::id()));
+        let dl = Downloader::new(Duration::from_secs(10), Duration::from_secs(10), 1);
+        let url = format!("http://{addr}/f");
+        let dest = dir.join("f");
+        let download = dl.download_file_with_size(&url, &dest, None, Some(50), None, "drop");
+        assert!(tokio::time::timeout(Duration::from_millis(600), download).await.is_err());
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Every download's future is nested inside the provisioning futures, which run on 2 MiB worker threads:
     /// a large value held across `.await` overflowed the stack on a first Forge install.

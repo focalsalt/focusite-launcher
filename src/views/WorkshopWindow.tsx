@@ -381,6 +381,7 @@ export const WorkshopWindow: React.FC = () => {
         plan={installFlow.installPlan}
         onConfirm={installFlow.executeInstall}
         isInstalling={installFlow.isInstalling}
+        progress={installFlow.installProgress}
       />
       <Toaster position="top-center" />
     </div>

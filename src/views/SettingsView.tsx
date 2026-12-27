@@ -37,6 +37,8 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { settingsService } from "@/services/settingsService";
 import { modpackService } from "@/services/modpackService";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 import { themeService, ThemePack, DEFAULT_THEME_ID } from "@/services/themeService";
 import { ThemeSwatches } from "@/components/settings/ThemeSwatches";
@@ -76,7 +78,8 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [isInstallingUpdate, setIsInstallingUpdate] = useState<boolean>(false);
-  const [updateProgress, setUpdateProgress] = useState<number>(0);
+  // `null` until the download reports a size.
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
 
   useEffect(() => {
     settingsService
@@ -221,14 +224,17 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
   const handleInstallUpdate = async () => {
     if (!updateResult?.available) return;
     setIsInstallingUpdate(true);
-    setUpdateProgress(0);
+    setUpdateProgress(null);
     try {
       await updaterService.downloadAndInstall((downloaded, total) => {
         const pct = total > 0 ? Math.round((downloaded / total) * 100) : 0;
         setUpdateProgress(pct);
       });
+      // Where the installer does not end the app, the progress dialog must still close.
+      setUpdateResult(null);
     } catch (err: any) {
       toast(t.errors.updateInstallFailed(toUserMessage(err)), "error");
+    } finally {
       setIsInstallingUpdate(false);
     }
   };
@@ -369,7 +375,7 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
                 <span>{t.settings.newVersion(updateResult.version ?? "")}</span>
               </div>
               <Button size="sm" onClick={handleInstallUpdate} disabled={isInstallingUpdate} className="h-8 bg-brand text-xs text-on-solid hover:bg-brand-hover">
-                {isInstallingUpdate ? t.settings.updating(updateProgress) : t.settings.downloadAndUpdate}
+                {isInstallingUpdate ? t.settings.updating(updateProgress ?? 0) : t.settings.downloadAndUpdate}
               </Button>
             </div>
             {updateResult.body && (
@@ -379,6 +385,9 @@ export const SettingsView: React.FC<{ subNav: SettingsSubNav; direction?: number
             )}
           </div>
         )}
+        <ProgressDialog open={isInstallingUpdate} title={t.settings.downloadAndUpdate} description={updateResult?.version}>
+          <Progress label={t.settings.updating(updateProgress ?? 0)} value={updateProgress ?? undefined} max={100} />
+        </ProgressDialog>
       </SettingsSection>
         </>
       ) : (

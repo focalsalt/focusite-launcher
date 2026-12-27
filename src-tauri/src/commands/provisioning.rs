@@ -72,6 +72,44 @@ fn is_forge_family(cfg: &InstanceDiskConfig) -> bool {
     cfg.loader_version.is_some() && matches!(cfg.loader.to_lowercase().as_str(), "forge" | "neoforge")
 }
 
+static FORGE_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Unless the installer succeeded (failure, timeout, or the install being cancelled): stops it with its
+/// children and removes the half written profile, whose presence would otherwise pass for "installed".
+struct InstallerGuard {
+    pid: Option<u32>,
+    profile_dir: PathBuf,
+    done: bool,
+}
+
+impl Drop for InstallerGuard {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        if let Some(pid) = self.pid {
+            focusite_core::process::kill_process_tree_blocking(pid);
+        }
+        // Windows can keep a killed process's files locked for a moment.
+        for _ in 0..10 {
+            match std::fs::remove_dir_all(&self.profile_dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(100)),
+                _ => break,
+            }
+        }
+    }
+}
+
+/// Present with the size its manifest states (0 = not stated). A killed installer can leave half a file.
+fn is_complete(path: &Path, size: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && (size == 0 || m.len() == size))
+}
+
+fn is_java_launcher(path: &Path) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    matches!(stem, Some("java" | "javaw")) && path.parent().is_some_and(|p| p.ends_with("bin"))
+}
+
 /// Runs the official Forge/NeoForge installer headlessly so it writes `versions/<id>/<id>.json` and its libraries.
 async fn run_forge_installer(
     sink: &dyn ProgressSink,
@@ -85,12 +123,12 @@ async fn run_forge_installer(
     let url = focusite_core::installer::forge_installer_url(&cfg.loader, &cfg.version, ldr_ver)
         .map_err(|e| e.to_string())?;
     let installer = app_data.join("installers").join(format!("{}-installer.jar", profile_id));
-    sink.report("loader", &tr!("正在下載 {} 安裝程式...", "Downloading the {} installer...", cfg.loader), 0, 0, 0);
+    let downloading = tr!("正在下載 {} 安裝程式...", "Downloading the {} installer...", cfg.loader);
+    sink.report("loader", &downloading, 0, 0, 0);
     // The mirror's CDN hands out different hosts, so the file is checked against the official repository's SHA-1.
     let official = Downloader::new(Duration::from_secs(5), Duration::from_secs(5), 1);
     let sha = published_sha1(&official, &format!("{url}.sha1"), &installer.with_extension("sha1-tmp")).await;
-    downloader
-        .download_file(&url, &installer, sha.as_deref(), None, &format!("installer-{}", profile_id))
+    download_reporting_bytes(downloader, sink, "loader", &downloading, &url, &installer, sha.as_deref(), &format!("installer-{}", profile_id))
         .await
         .map_err(|e| format!("E_LOADER_DOWNLOAD_FAILED: {} {}", cfg.loader, e))?;
 
@@ -107,7 +145,7 @@ async fn run_forge_installer(
     sink.report("loader", &tr!("正在執行 {} 安裝程式...", "Running the {} installer...", cfg.loader), 0, 0, 0);
     let mut child = focusite_core::process::ProcessLauncher::spawn_direct_with_env(&java, app_data, &args, None)
         .map_err(|e| format!("E_LOADER_INSTALL_FAILED: {} {}", cfg.loader, e))?;
-    let pid = child.id();
+    let mut guard = InstallerGuard { pid: child.id(), profile_dir: app_data.join("versions").join(profile_id), done: false };
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     fn pipe<R: tokio::io::AsyncRead + Unpin + Send + 'static>(r: R, tx: tokio::sync::mpsc::UnboundedSender<String>) {
@@ -124,8 +162,13 @@ async fn run_forge_installer(
 
     let mut tail: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     let run = async {
+        // The installer prints tens of thousands of lines; the dialog only shows the latest one.
+        let mut shown: Option<std::time::Instant> = None;
         while let Some(line) = rx.recv().await {
-            sink.report("loader", &line, 0, 0, 0);
+            if shown.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
+                shown = Some(std::time::Instant::now());
+                sink.report("loader", &line, 0, 0, 0);
+            }
             if tail.len() >= 20 {
                 tail.pop_front();
             }
@@ -133,16 +176,19 @@ async fn run_forge_installer(
         }
         child.wait().await
     };
-    match tokio::time::timeout(Duration::from_secs(15 * 60), run).await {
-        Ok(Ok(st)) if st.success() => Ok(()),
+    let outcome = tokio::time::timeout(Duration::from_secs(15 * 60), run).await;
+    // An exited installer's pid may be reused by another process, so only a still running one is killed.
+    if matches!(outcome, Ok(Ok(_))) {
+        guard.pid = None;
+    }
+    match outcome {
+        Ok(Ok(st)) if st.success() => {
+            guard.done = true;
+            Ok(())
+        }
         Ok(Ok(st)) => Err(format!("E_LOADER_INSTALL_FAILED: {} {} {}", cfg.loader, st, tail.into_iter().collect::<Vec<_>>().join(" | "))),
         Ok(Err(e)) => Err(format!("E_LOADER_INSTALL_FAILED: {} {}", cfg.loader, e)),
-        Err(_) => {
-            if let Some(pid) = pid {
-                let _ = focusite_core::process::terminate_process_tree(pid).await;
-            }
-            Err(format!("E_LOADER_INSTALL_TIMEOUT: {}", cfg.loader))
-        }
+        Err(_) => Err(format!("E_LOADER_INSTALL_TIMEOUT: {}", cfg.loader)),
     }
 }
 
@@ -180,6 +226,13 @@ pub struct TauriSink {
 impl TauriSink {
     pub fn new(app: &AppHandle, instance_id: &str) -> Self {
         Self { app: app.clone(), instance_id: instance_id.to_string() }
+    }
+}
+
+impl TauriSink {
+    /// Terminal report of a failed install, so the UI stops showing it.
+    pub fn fail(&self, message: &str) {
+        self.report("error", message, 0, 0, 0);
     }
 }
 
@@ -246,7 +299,7 @@ fn native_classifier_key(os: &str, arch: &str) -> &'static str {
     }
 }
 
-/// Downloads tasks in chunks so the UI receives real progress between chunks.
+/// Downloads tasks, reporting the number of files finished (at most ten times a second).
 async fn download_with_progress(
     downloader: &Downloader,
     sink: &dyn ProgressSink,
@@ -254,30 +307,76 @@ async fn download_with_progress(
     label: &str,
     tasks: Vec<DownloadTask>,
 ) -> Result<(), focusite_download::DownloadError> {
-    const CHUNK: usize = 64;
     let total = tasks.len() as u64;
-    let started = std::time::Instant::now();
-    let mut done: u64 = 0;
-    let mut bytes: u64 = 0;
-    sink.report(step, &format!("{} (0/{})", label, total), 0, total, 0);
-
-    let mut iter = tasks.into_iter().peekable();
-    while iter.peek().is_some() {
-        let chunk: Vec<DownloadTask> = iter.by_ref().take(CHUNK).collect();
-        let n = chunk.len() as u64;
-        let chunk_bytes: u64 = chunk.iter().filter_map(|t| t.expected_size).sum();
-        downloader.download_batch(chunk, None).await?;
-        done += n;
-        bytes += chunk_bytes;
-        let secs = started.elapsed().as_secs_f64().max(0.001);
-        sink.report(step,
-            &format!("{} ({}/{})", label, done, total),
-            done,
-            total,
-            (bytes as f64 / secs) as u64,
-        );
-    }
+    let report = |done: u64| sink.report(step, &format!("{} ({}/{})", label, done, total), done, total, 0);
+    report(0);
+    let mut last = std::time::Instant::now();
+    downloader
+        .download_batch_each(tasks, None, |done| {
+            if done == total || last.elapsed() >= Duration::from_millis(100) {
+                last = std::time::Instant::now();
+                report(done);
+            }
+        })
+        .await?;
     Ok(())
+}
+
+/// One large file, reported by bytes as it arrives.
+#[allow(clippy::too_many_arguments)]
+async fn download_reporting_bytes(
+    downloader: &Downloader,
+    sink: &dyn ProgressSink,
+    step: &str,
+    message: &str,
+    url: &str,
+    destination: &Path,
+    sha1: Option<&str>,
+    task_id: &str,
+) -> Result<(), focusite_download::DownloadError> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+    // Boxed: the download future is large and this one is nested deep inside provisioning.
+    let mut download = Box::pin(downloader.download_file(url, destination, sha1, Some(tx), task_id));
+    loop {
+        tokio::select! {
+            result = &mut download => return result,
+            Some(p) = rx.recv() => sink.report(step, message, p.downloaded_bytes, p.total_bytes.unwrap_or(0), p.speed_bytes_per_sec),
+        }
+    }
+}
+
+/// Key of an instance's running install in the job cancel registry.
+fn install_job_id(instance_id: &str) -> String {
+    format!("install:{instance_id}")
+}
+
+/// Stops the running install of an instance. Ignored when none is running.
+#[tauri::command]
+pub fn cancel_install(instance_id: String) -> Result<(), String> {
+    super::instance::validate_safe_id(&instance_id)?;
+    super::import_support::cancel_job(install_job_id(&instance_id));
+    Ok(())
+}
+
+/// `ensure_instance_provisioned` that `cancel_install` can stop. A failure or cancel is reported to the UI.
+pub async fn provision_cancellable(
+    sink: &TauriSink,
+    instance_id: &str,
+    instance_config: &InstanceDiskConfig,
+    lease: &Lease,
+) -> Result<PathBuf, String> {
+    let session = super::import_support::JobSession::register(None, install_job_id(instance_id));
+    // Dropping the provisioning future aborts its downloads; guards inside clean up what was half done.
+    let result = tokio::select! {
+        r = ensure_instance_provisioned(sink, instance_id, instance_config, lease) => r,
+        _ = session.cancelled() => Err(super::import_support::CANCELLED_MESSAGE.to_string()),
+    }
+    // A cancel that arrived just as the last step finished must not start the game.
+    .and_then(|java| session.check().map(|()| java));
+    if let Err(e) = &result {
+        sink.fail(e);
+    }
+    result
 }
 
 /// Ensures all client requirements exist on disk prior to launch:
@@ -325,7 +424,7 @@ pub async fn ensure_instance_provisioned(
     // ==========================================
     // 1. Version JSON Manifest
     // ==========================================
-    sink.report("manifest", &tr!("正在解析遊戲版本設定資訊...", "Reading the game version settings..."), 0, 1, 0);
+    sink.report("manifest", &tr!("正在解析遊戲版本設定資訊...", "Reading the game version settings..."), 0, 0, 0);
 
     let version_id = &instance_config.version;
     let version_folder = versions_dir.join(version_id);
@@ -375,12 +474,6 @@ pub async fn ensure_instance_provisioned(
         if let Some(ref ldr_ver) = instance_config.loader_version {
             let loader_str = &instance_config.loader;
             if loader_str.eq_ignore_ascii_case("fabric") || loader_str.eq_ignore_ascii_case("quilt") {
-                sink.report("manifest",
-                    &tr!("正在安裝 {} 模組載入器設定檔...", "Installing the {} loader profile...", loader_str),
-                    0,
-                    1,
-                    0,
-                );
                 // Reuse the cached merged profile so offline launches keep working.
                 let cached = loader_profile_id(instance_config)
                     .map(|pid| versions_dir.join(&pid).join(format!("{}.json", pid)))
@@ -389,16 +482,19 @@ pub async fn ensure_instance_provisioned(
                     .and_then(|s| serde_json::from_str::<VersionManifest>(&s).ok());
                 match cached {
                     Some(m) => m,
-                    None => focusite_core::installer::install_meta_loader(
-                        loader_str,
-                        version_id,
-                        ldr_ver,
-                        &manifest,
-                        &versions_dir,
-                        mirror_enabled,
-                    )
-                    .await
-                    .map_err(super::ctx("E_LOADER_INSTALL_FAILED"))?,
+                    None => {
+                        sink.report("loader", &tr!("正在安裝 {} 模組載入器設定檔...", "Installing the {} loader profile...", loader_str), 0, 0, 0);
+                        focusite_core::installer::install_meta_loader(
+                            loader_str,
+                            version_id,
+                            ldr_ver,
+                            &manifest,
+                            &versions_dir,
+                            mirror_enabled,
+                        )
+                        .await
+                        .map_err(super::ctx("E_LOADER_INSTALL_FAILED"))?
+                    }
                 }
             } else {
                 manifest
@@ -417,24 +513,13 @@ pub async fn ensure_instance_provisioned(
     if !client_jar_path.is_file() {
         if let Some(ref downloads) = manifest.downloads {
             let client_dl = &downloads.client;
-            sink.report("client_jar",
-                &tr!("正在下載 Minecraft 客戶端核心 (自動 HTTP Range 分塊)...", "Downloading the Minecraft client..."),
-                0,
-                client_dl.size,
-                0,
-            );
+            let downloading = tr!("正在下載 Minecraft 客戶端核心 (自動 HTTP Range 分塊)...", "Downloading the Minecraft client...");
+            sink.report("client_jar", &downloading, 0, client_dl.size, 0);
 
             // The jar is shared by every instance of this version through `versions\`, so it needs no CAS.
             // `download_file` verifies the SHA-1 on a temp file next to the target, then renames it into place.
             let target_url = MirrorManager::rewrite_url(&client_dl.url, provider);
-            downloader
-                .download_file(
-                    &target_url,
-                    &client_jar_path,
-                    Some(&client_dl.sha1),
-                    None,
-                    &format!("client-{}", version_id),
-                )
+            download_reporting_bytes(&downloader, sink, "client_jar", &downloading, &target_url, &client_jar_path, Some(&client_dl.sha1), &format!("client-{}", version_id))
                 .await
                 .map_err(super::ctx("E_CLIENT_DOWNLOAD_FAILED"))?;
         }
@@ -445,6 +530,9 @@ pub async fn ensure_instance_provisioned(
     if is_forge_family(instance_config) {
         if let Some(pid) = loader_profile_id(instance_config) {
             let profile_path = versions_dir.join(&pid).join(format!("{}.json", pid));
+            // The profile is shared by instances and exists half written while an installer runs, so the check
+            // waits its turn. Held until the installer has succeeded or been cleaned up.
+            let installing = FORGE_INSTALL.lock().await;
             if !profile_path.is_file() {
                 let vanilla_major = manifest
                     .java_version
@@ -455,6 +543,7 @@ pub async fn ensure_instance_provisioned(
                 run_forge_installer(sink, instance_config, &app_data, &java, &downloader, &pid).await?;
                 early_java = Some(java);
             }
+            drop(installing);
             let content = std::fs::read_to_string(&profile_path)
                 .map_err(|e| format!("E_LOADER_NO_PROFILE: {} {}", profile_path.display(), e))?;
             let profile: VersionManifest = serde_json::from_str(&content)
@@ -504,7 +593,7 @@ pub async fn ensure_instance_provisioned(
                 let dest = super::modpack::safe_rel_target(&libraries_dir, &rel_path)?;
 
                 // An empty url marks a library the Forge/NeoForge installer generates itself.
-                if !dest.is_file() && !artifact.url.is_empty() {
+                if !is_complete(&dest, artifact.size) && !artifact.url.is_empty() {
                     let dl_url = MirrorManager::rewrite_url(&artifact.url, provider);
                     lib_tasks.push(DownloadTask {
                         url: dl_url,
@@ -526,7 +615,7 @@ pub async fn ensure_instance_provisioned(
                         .unwrap_or_else(|| format!("natives/{}.jar", lib.name.replace(':', "/")));
                     let dest = super::modpack::safe_rel_target(&libraries_dir, &rel_path)?;
 
-                    if !dest.is_file() {
+                    if !is_complete(&dest, native_art.size) {
                         let dl_url = MirrorManager::rewrite_url(&native_art.url, provider);
                         lib_tasks.push(DownloadTask {
                             url: dl_url,
@@ -541,6 +630,9 @@ pub async fn ensure_instance_provisioned(
         }
     }
 
+    if !maven_tasks.is_empty() {
+        sink.report("libraries", &tr!("正在查詢依賴庫校驗碼...", "Looking up library checksums..."), 0, 0, 0);
+    }
     lib_tasks.extend(with_maven_sha1(maven_tasks).await);
 
     if !lib_tasks.is_empty() {
@@ -583,7 +675,7 @@ pub async fn ensure_instance_provisioned(
             sink.report("assets",
                 &tr!("正在取得遊戲資源索引 (Asset Index)...", "Fetching the asset index..."),
                 0,
-                1,
+                0,
                 0,
             );
             let index_url = MirrorManager::rewrite_url(&index_ref.url, provider);
@@ -690,7 +782,7 @@ async fn ensure_java(
             sink.report("java",
                 &tr!("正在下載 Mojang 官方 Java {} 執行階段環境 ({})...", "Downloading Mojang's Java {} runtime ({})...", required_major, component),
                 0,
-                100,
+                0,
                 0,
             );
 
@@ -722,10 +814,19 @@ async fn ensure_java(
                 }
             }
 
-            if !jre_tasks.is_empty() {
-                download_with_progress(downloader, sink, "java", &tr!("正在下載 Mojang JRE", "Downloading the Mojang JRE"), jre_tasks)
+            // A runtime counts as installed once its java executable exists, so those come last: a cancelled
+            // or failed download is then resumed instead of being taken for a working Java.
+            let (launchers, rest): (Vec<_>, Vec<_>) = jre_tasks.into_iter().partition(|t| is_java_launcher(Path::new(&t.destination)));
+            if !rest.is_empty() {
+                download_with_progress(downloader, sink, "java", &tr!("正在下載 Mojang JRE", "Downloading the Mojang JRE"), rest)
                     .await
                     .map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?;
+            }
+            // `java` before `javaw`: the Forge installer runs `java`, so `javaw` alone must never be left behind.
+            let mut launchers = launchers;
+            launchers.sort_by_key(|t| Path::new(&t.destination).file_stem().is_some_and(|s| s == "javaw"));
+            for launcher in launchers {
+                downloader.download_batch(vec![launcher], None).await.map_err(super::ctx("E_JAVA_DOWNLOAD_FAILED"))?;
             }
 
             // A download is not executable by default; the Mojang list marks which files must be (bin/java, ...).
@@ -802,6 +903,37 @@ mod tests {
         fn report(&self, step: &str, message: &str, current: u64, total: u64, speed: u64) {
             self.0.lock().unwrap().push((step.into(), message.into(), current, total, speed));
         }
+    }
+
+    #[test]
+    fn only_the_java_executables_are_held_back() {
+        assert!(is_java_launcher(Path::new("rt/java-runtime-delta/bin/java.exe")));
+        assert!(is_java_launcher(Path::new("rt/jre.bundle/Contents/Home/bin/java")));
+        assert!(is_java_launcher(Path::new("rt/x/bin/javaw.exe")));
+        assert!(!is_java_launcher(Path::new("rt/x/bin/java.dll.bak/java.txt")));
+        assert!(!is_java_launcher(Path::new("rt/x/bin/jli.dll")));
+        assert!(!is_java_launcher(Path::new("rt/x/lib/java.policy")));
+    }
+
+    #[test]
+    fn a_truncated_library_is_not_complete() {
+        let file = std::env::temp_dir().join(format!("fc_size_{}", std::process::id()));
+        std::fs::write(&file, b"abc").unwrap();
+        assert!(is_complete(&file, 3) && is_complete(&file, 0));
+        assert!(!is_complete(&file, 4));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!is_complete(&file, 0));
+    }
+
+    #[test]
+    fn failed_installer_leaves_no_profile() {
+        let dir = std::env::temp_dir().join(format!("fc_guard_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.json"), "{}").unwrap();
+        drop(InstallerGuard { pid: None, profile_dir: dir.clone(), done: true });
+        assert!(dir.exists());
+        drop(InstallerGuard { pid: None, profile_dir: dir.clone(), done: false });
+        assert!(!dir.exists());
     }
 
     #[test]

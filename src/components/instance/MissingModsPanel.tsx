@@ -4,6 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
@@ -328,9 +330,7 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
             className="gap-1.5 text-xs h-8 border-white/10"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", isRetrying && "animate-spin text-brand-light")} />
-            {isRetrying && progress && progress.total > 0
-              ? `${t.importPack.retryDownloads} ${progress.current}/${progress.total}`
-              : t.importPack.retryDownloads}
+            {t.importPack.retryDownloads}
           </Button>
           <Button
             type="button"
@@ -354,6 +354,13 @@ export const MissingModsPanel: React.FC<MissingModsPanelProps> = ({
           </Button>
         </div>
       </div>
+      <ProgressDialog open={isRetrying} title={t.importPack.retryDownloads}>
+        <Progress
+          label={progress && progress.total > 0 ? `${t.importPack.retryDownloads} ${progress.current}/${progress.total}` : t.importPack.retryDownloads}
+          value={progress?.current}
+          max={progress?.total}
+        />
+      </ProgressDialog>
     </>
   );
 };

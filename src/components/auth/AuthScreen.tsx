@@ -13,6 +13,7 @@ import { UserAccount } from "@/types/navigation";
 import { useI18n } from "@/i18n";
 import { useDeviceCodeLogin } from "./useDeviceCodeLogin";
 import { LoginSteps } from "./LoginSteps";
+import { Progress } from "@/components/ui/progress";
 import { DeviceCodePanel } from "./DeviceCodePanel";
 import { cn } from "@/lib/utils";
 
@@ -165,9 +166,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                 ) : (
                   <>
                     {isStarting && !deviceInfo && (
-                      <div className="flex flex-col items-center justify-center py-8 space-y-3">
-                        <RefreshCw className="h-6 w-6 animate-spin text-brand-light" />
-                        <p className="text-xs">{pollingStatus}</p>
+                      <div className="flex justify-center py-8">
+                        <Progress showBar={false} expandable={false} label={pollingStatus} />
                       </div>
                     )}
 

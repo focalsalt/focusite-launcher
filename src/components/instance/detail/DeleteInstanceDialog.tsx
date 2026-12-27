@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 import { toUserMessage } from "@/lib/errorMessage";
 import { clearCachedFiles } from "@/lib/instanceFilesCache";
@@ -50,6 +52,7 @@ export const DeleteInstanceDialog: React.FC<DeleteInstanceDialogProps> = ({
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="border border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl sm:max-w-md">
         <DialogHeader>
@@ -90,5 +93,9 @@ export const DeleteInstanceDialog: React.FC<DeleteInstanceDialogProps> = ({
         </div>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={isDeleting} title={t.inst.deleteTitle(instance.name)}>
+      <Progress label={t.inst.deleting} />
+    </ProgressDialog>
+    </>
   );
 };

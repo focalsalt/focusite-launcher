@@ -395,6 +395,7 @@ pub fn run() {
             commands::console::get_instance_log_buffer,
             commands::logs::list_instance_log_files,
             commands::import_support::cancel_job,
+            commands::provisioning::cancel_install,
             commands::modpack::inspect_modpack_file,
             commands::modpack::retry_pack_downloads,
             commands::instance_transfer::set_instance_background,

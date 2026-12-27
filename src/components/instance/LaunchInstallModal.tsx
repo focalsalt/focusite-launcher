@@ -1,121 +1,90 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ChevronDown, DownloadCloud } from "lucide-react";
-import { listenSafe } from "@/lib/listenSafe";
+import { DownloadCloud } from "lucide-react";
+import { Progress } from "@/components/ui/progress";
+import { type Install, stageLabel } from "@/lib/progress";
 import { useI18n } from "@/i18n";
-
-export interface InstanceProvisionProgress {
-  instance_id: string;
-  step: "manifest" | "client_jar" | "libraries" | "assets" | "java" | "loader" | "done" | "error";
-  message: string;
-  current: number;
-  total: number;
-  percentage: number;
-  speed_bytes_per_sec: number;
-}
+import { instanceService } from "@/services/instanceService";
+import { toUserMessage } from "@/lib/errorMessage";
+import { toast } from "@/lib/toast";
 
 interface LaunchInstallModalProps {
-  activeInstanceId: string | null;
+  /** The install being looked at; undefined keeps the window closed. */
+  install: Install | undefined;
+  /** Hides the window; the install carries on. */
+  onClose: () => void;
+  instanceName: (id: string) => string;
 }
 
-/** Provision steps and the dictionary key of each stage name. */
-const STAGE_LABELS = {
-  manifest: "stepManifest",
-  client_jar: "stepClient",
-  libraries: "stepLibraries",
-  assets: "stepAssets",
-  java: "stepJava",
-  loader: "stepLoader",
-} as const;
-
-export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({
-  activeInstanceId,
-}) => {
+/** A first click only asks; the second within a few seconds cancels. Mounted anew for every instance. */
+const CancelInstallButton: React.FC<{ instanceId: string; disabled: boolean }> = ({ instanceId, disabled }) => {
   const { t } = useI18n();
-  const [progress, setProgress] = useState<InstanceProvisionProgress | null>(null);
-  const [isOpen, setIsOpen] = useState<boolean>(false);
-  const [details, setDetails] = useState<boolean>(false);
+  const [state, setState] = useState<"idle" | "confirming" | "cancelling">("idle");
 
   useEffect(() => {
-    return listenSafe<InstanceProvisionProgress>("instance-install-progress", (event) => {
-      const payload = event.payload;
-      if (activeInstanceId && payload.instance_id !== activeInstanceId) {
-        return;
-      }
+    if (state !== "confirming") return;
+    const id = window.setTimeout(() => setState("idle"), 4000);
+    return () => window.clearTimeout(id);
+  }, [state]);
 
-      if (payload.step === "error") {
-        setIsOpen(false);
-      } else if (payload.step === "done") {
-        setProgress(payload);
-        setTimeout(() => {
-          setIsOpen(false);
-        }, 600);
-      } else {
-        setProgress(payload);
-        setIsOpen(true);
-      }
+  const onClick = () => {
+    if (state !== "confirming") return setState("confirming");
+    setState("cancelling");
+    instanceService.cancelInstall(instanceId).catch((err) => {
+      setState("idle");
+      toast(toUserMessage(err), "error");
     });
-  }, [activeInstanceId]);
+  };
 
-  // Keep the last progress after closing so the exit animation still has content to show.
-  if (!progress) {
+  return (
+    <div className="flex justify-center pt-1">
+      <Button type="button" variant={state === "confirming" ? "destructive" : "glass"} size="sm" disabled={disabled || state === "cancelling"} onClick={onClick}>
+        {state === "cancelling" ? t.transfer.cancelling : state === "confirming" ? t.transfer.cancelConfirm : t.transfer.cancel}
+      </Button>
+    </div>
+  );
+};
+
+export const LaunchInstallModal: React.FC<LaunchInstallModalProps> = ({ install, onClose, instanceName }) => {
+  const { t } = useI18n();
+  // Keep the last one after closing so the exit animation still has content to show.
+  const shown = useRef(install);
+  if (install) shown.current = install;
+
+  if (!shown.current) {
     return null;
   }
 
-  const stageKey = STAGE_LABELS[progress.step as keyof typeof STAGE_LABELS];
-  const stageName = stageKey ? t.install[stageKey] : progress.message;
+  const { progress, seen } = shown.current;
 
   return (
-    <Dialog open={isOpen} onOpenChange={() => {}}>
-      <DialogContent className="max-w-md border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl">
+    // The X and Escape hide it; a backdrop click does nothing.
+    <Dialog open={!!install} onOpenChange={(open) => !open && onClose()} preventBackdropClose closeOnEscape>
+      <DialogContent onClose={onClose} className="max-w-md border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl">
         <DialogHeader>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 pr-8">
             <DownloadCloud className="h-5 w-5 text-brand-light animate-pulse" />
-            <DialogTitle className="text-base font-bold text-white">
-              {t.install.title}
-            </DialogTitle>
+            <DialogTitle className="text-base font-bold text-white">{t.install.title}</DialogTitle>
           </div>
+          <p className="truncate text-xs text-slate-400">{instanceName(progress.instance_id)}</p>
         </DialogHeader>
 
-        {/* 進度資訊 */}
-        <div className="space-y-2 pt-2">
-          <div className="flex items-center justify-between text-xs">
-            <span role="status" className="text-slate-300 font-medium truncate max-w-[280px]">
-              {stageName}
-            </span>
-            <span className="font-mono text-brand-light font-bold">
-              {progress.percentage.toFixed(0)}%
-            </span>
-          </div>
-
-          {/* 自訂平滑進度條 */}
-          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full bg-gradient-to-r from-brand to-brand-light transition-all duration-300 ease-out"
-              style={{ width: `${Math.min(100, Math.max(0, progress.percentage))}%` }}
-            />
-          </div>
-          <button
-            type="button"
-            aria-expanded={details}
-            onClick={() => setDetails((v) => !v)}
-            className="flex items-center gap-1 text-2xs text-slate-400 hover:text-slate-200"
-          >
-            <ChevronDown className={`h-3 w-3 transition-transform ${details ? "rotate-180" : ""}`} />
-            {details ? t.transfer.hideDetails : t.transfer.showDetails}
-          </button>
-          {details && (
-            <div className="space-y-1 rounded-xl border border-white/5 bg-white/[0.03] p-3 font-mono text-2xs text-slate-400">
-              <p className="truncate">{progress.message}</p>
-              <div className="flex items-center justify-between">
-                <span>{progress.total > 0 ? `${progress.current} / ${progress.total}` : ""}</span>
-                {progress.speed_bytes_per_sec > 0 && (
-                  <span>{(progress.speed_bytes_per_sec / (1024 * 1024)).toFixed(1)} MB/s</span>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* 只有客戶端核心與安裝程式以位元組計（後端只在此時回報速度）。key：每個實例的詳細資訊各自從收合開始 */}
+        <Progress
+          key={progress.instance_id}
+          className="pt-2"
+          label={stageLabel(progress.step, t.install, progress.message)}
+          value={progress.current}
+          max={progress.total}
+          bytesPerSec={progress.speed_bytes_per_sec}
+          isBytes={progress.step === "client_jar" || progress.step === "loader"}
+          done={progress.step === "done"}
+          stages={seen.map((key) => ({ key, label: stageLabel(key, t.install, key) }))}
+          activeStage={progress.step}
+          message={progress.message}
+        />
+        <CancelInstallButton key={`cancel-${progress.instance_id}`} instanceId={progress.instance_id} disabled={progress.step === "done"} />
       </DialogContent>
     </Dialog>
   );

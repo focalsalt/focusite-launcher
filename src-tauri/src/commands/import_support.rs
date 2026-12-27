@@ -12,6 +12,8 @@ use tauri::{AppHandle, Emitter};
 
 pub const IMPORT_PROGRESS_EVENT: &str = "modpack-import-progress";
 pub const EXPORT_PROGRESS_EVENT: &str = "instance-export-progress";
+/// Mod downloads of the workshop, mod version changes and version migration.
+pub const WORKSHOP_PROGRESS_EVENT: &str = "workshop-progress";
 /// Error code for a user cancel; the UI localises it (`CANCELLED_CODE` in `errorMessage.ts`).
 pub const CANCELLED_MESSAGE: &str = "E_CANCELLED";
 /// How often a pack file is retried before it is reported as missing.
@@ -79,6 +81,11 @@ impl JobSession {
 
     pub fn new(emitter: Option<EmitFn>, id: Option<String>) -> Self {
         let id = id.filter(|i| !i.is_empty() && i.len() <= 64).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        Self::register(emitter, id)
+    }
+
+    /// A session under a key the backend built itself, so the length limit for UI-supplied ids does not apply.
+    pub fn register(emitter: Option<EmitFn>, id: String) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         if let Ok(mut map) = cancels().lock() {
             map.insert(id.clone(), cancel.clone());

@@ -8,6 +8,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { localizeBackendText } from "@/lib/errorMessage";
@@ -31,6 +33,8 @@ interface InstallPlanConfirmDialogProps {
   plan: InstallPlan | null;
   onConfirm: (finalItemsToDownload: InstallPlanItem[]) => Promise<void>;
   isInstalling: boolean;
+  /** Files downloaded so far; `null` until the backend reports, and after. */
+  progress?: { current: number; total: number } | null;
 }
 
 function formatBytes(bytes: number): string {
@@ -47,6 +51,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
   plan: planProp,
   onConfirm,
   isInstalling,
+  progress,
 }) => {
   const { t } = useI18n();
   const [selectedOptionalIds, setSelectedOptionalIds] = useState<Set<string>>(
@@ -113,6 +118,7 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
   );
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col p-6 bg-slate-900 border-white/10 text-white rounded-xl shadow-2xl">
         <DialogHeader className="mb-3">
@@ -305,5 +311,13 @@ export const InstallPlanConfirmDialog: React.FC<InstallPlanConfirmDialogProps> =
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={isInstalling} title={t.installPlan.title}>
+      <Progress
+        label={progress?.total ? `${t.workshop.installing} (${progress.current}/${progress.total})` : t.workshop.installing}
+        value={progress?.current}
+        max={progress?.total}
+      />
+    </ProgressDialog>
+    </>
   );
 };

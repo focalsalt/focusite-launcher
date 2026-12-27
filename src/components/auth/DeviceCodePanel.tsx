@@ -1,6 +1,7 @@
 import React from "react";
-import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { Check, Copy, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { useI18n } from "@/i18n";
 
 interface DeviceCodePanelProps {
@@ -47,9 +48,8 @@ export const DeviceCodePanel: React.FC<DeviceCodePanelProps> = ({ userCode, isCo
         <p className="text-center text-2xs">{t.auth.step2}</p>
       </div>
 
-      <div className="flex items-center justify-center gap-2 pt-1 text-xs">
-        <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-light" />
-        <span>{pollingStatus}</span>
+      <div className="flex justify-center pt-1">
+        <Progress showBar={false} expandable={false} label={pollingStatus} />
       </div>
     </div>
   );

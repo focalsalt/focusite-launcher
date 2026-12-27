@@ -14,7 +14,6 @@ import {
   ArrowRight,
   AlertTriangle,
   RefreshCw,
-  Loader2,
   Upload,
   HardDriveDownload,
 } from "lucide-react";
@@ -28,7 +27,11 @@ import {
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { loaderDisplayName } from "@/lib/loader";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
+import { listenJobProgress, newJobId } from "@/services/modpackService";
 import { useI18n } from "@/i18n";
+import { WORKSHOP_PROGRESS_EVENT } from "@/services/workshopService";
 import { useVersionManifest, VersionLoaderFields } from "./VersionLoaderFields";
 
 interface ChangeVersionLoaderDialogProps {
@@ -118,6 +121,8 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
   const [isPlanning, setIsPlanning] = useState<boolean>(false);
   const [isMigrating, setIsMigrating] = useState<boolean>(false);
   const setErrorMsg = (msg: string) => toast(msg, "error");
+  // Downloaded mods so far; `null` while the backend is still working out the plan.
+  const [files, setFiles] = useState<{ current: number; total: number } | null>(null);
 
   // Always start from the instance's current version/loader when the dialog is (re)opened,
   // and whenever the instance itself changes.
@@ -147,19 +152,24 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
 
   const runMigration = async (plan: MigrationPlan) => {
     setIsMigrating(true);
+    setFiles(null);
+    const jobId = newJobId();
+    const unlisten = await listenJobProgress(WORKSHOP_PROGRESS_EVENT, jobId, setFiles);
     try {
       await workshopService.executeStackMigration(
         instance.id,
         effectiveVersion,
         targetLoader,
         targetLoaderVersion.trim() || null,
-        plan
+        plan,
+        jobId
       );
       onSuccess();
       onOpenChange(false);
     } catch (err: any) {
       setErrorMsg(t.errors.migrateFailed(toUserMessage(err)));
     } finally {
+      unlisten();
       setIsMigrating(false);
     }
   };
@@ -200,7 +210,8 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} preventBackdropClose={isMigrating || isPlanning}>
+    <>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl border-white/10 bg-slate-900/98 p-0 text-slate-100 shadow-2xl backdrop-blur-2xl overflow-hidden space-y-0">
         <DialogHeader className="h-16 shrink-0 justify-center border-b border-white/10 px-6">
           <div className="flex items-center gap-3">
@@ -350,12 +361,7 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
             disabled={isPlanning || isMigrating || needsLoaderVersion || unchanged}
             className="bg-brand hover:bg-brand-hover text-on-solid"
           >
-            {isMigrating || isPlanning ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                {isPlanning ? t.changeVer.analyzing : t.changeVer.migrating}
-              </>
-            ) : migrationPlan ? (
+            {migrationPlan ? (
               t.changeVer.confirmApply
             ) : (
               t.changeVer.confirm
@@ -364,5 +370,13 @@ export const ChangeVersionLoaderDialog: React.FC<ChangeVersionLoaderDialogProps>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={isPlanning || isMigrating} title={t.changeVer.title} description={instance.name}>
+      <Progress
+        label={isPlanning ? t.changeVer.analyzing : files?.total ? `${t.changeVer.migrating} (${files.current}/${files.total})` : t.changeVer.migrating}
+        value={files?.current}
+        max={files?.total}
+      />
+    </ProgressDialog>
+    </>
   );
 };
