@@ -19,7 +19,6 @@ import {
   FolderOpen,
   AlertTriangle,
   Search,
-  Loader2,
   Globe,
   Check,
 } from "lucide-react";
@@ -39,6 +38,7 @@ import {
 } from "@/lib/importPackReducers";
 import { filtersReducer, initialFilters } from "@/lib/workshopReducers";
 import { TransferProgress, type TransferStage } from "./TransferProgress";
+import { Progress } from "@/components/ui/progress";
 import { MissingModsPanel } from "./MissingModsPanel";
 import { formatBytes } from "@/lib/formatBytes";
 import { workshopService, WorkshopProjectSummary, WorkshopCategory } from "@/services/workshopService";
@@ -50,6 +50,7 @@ import { isCancelled, toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { ProjectRow } from "@/components/workshop/ProjectRow";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -290,33 +291,17 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
     onClose();
   };
 
-  // Running import: only the progress and the cancel button are left; nothing else can be picked.
-  if (isImporting) {
-    const isFolder = source === "local" && inspection?.format === "folder";
-    const stageLabels = t.transfer.stages;
-    const stages: TransferStage[] = (
-      source === "online"
-        ? ["download", "read", "overrides", "mods"]
-        : isFolder
-          ? ["read", "copy"]
-          : inspection?.format === "focusite"
-            ? ["read", "overrides"]
-            : ["read", "overrides", "mods"]
-    ).map((key) => ({ key, label: stageLabels[key as keyof typeof stageLabels] }));
-    return (
-      <Dialog open={isOpen} onOpenChange={() => {}} preventBackdropClose>
-        <DialogContent className="max-w-lg border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-white">{t.importPack.importingTitle}</DialogTitle>
-            <DialogDescription className="truncate text-xs text-slate-400">
-              {customName.trim() || selectedProject?.title || inspection?.name || ""}
-            </DialogDescription>
-          </DialogHeader>
-          <TransferProgress stages={stages} progress={progress} cancelling={cancelling} onCancel={handleCancelImport} />
-        </DialogContent>
-      </Dialog>
-    );
-  }
+  const isFolder = source === "local" && inspection?.format === "folder";
+  const stageLabels = t.transfer.stages;
+  const stages: TransferStage[] = (
+    source === "online"
+      ? ["download", "read", "overrides", "mods"]
+      : isFolder
+        ? ["read", "copy"]
+        : inspection?.format === "focusite"
+          ? ["read", "overrides"]
+          : ["read", "overrides", "mods"]
+  ).map((key) => ({ key, label: stageLabels[key as keyof typeof stageLabels] }));
 
   // Missing-mods view: some files have to be downloaded by hand before the import is complete.
   if (importResult && !importResult.isCompleted) {
@@ -342,6 +327,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
 
   // Import picker: fixed-height layout so the list scrolls and the footer is always reachable.
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={(open) => !open && resetAll()}>
       <DialogContent
         onClose={resetAll}
@@ -413,10 +399,7 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
                 {packFilePath.trim() && (
                   <div className="mx-auto w-full max-w-xl rounded-xl border border-white/10 bg-black/30 p-3 text-xs">
                     {isInspecting && !inspection && !inspectError ? (
-                      <div className="flex items-center gap-2 text-slate-400">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-light" />
-                        {t.importPack.inspecting}
-                      </div>
+                      <Progress showBar={false} expandable={false} label={t.importPack.inspecting} />
                     ) : inspectError ? (
                       <div className="flex items-start gap-2 text-danger-300">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger-400" />
@@ -511,9 +494,8 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
 
                   <ScrollArea className="min-h-0 flex-1" viewportClassName="p-4">
                     {isSearching ? (
-                      <div className="flex h-64 items-center justify-center gap-2 text-xs text-slate-400">
-                        <Loader2 className="h-4 w-4 animate-spin text-brand-light" />
-                        {t.importPack.onlineSearching}
+                      <div className="flex h-64 items-center justify-center">
+                        <Progress showBar={false} expandable={false} label={t.importPack.onlineSearching} />
                       </div>
                     ) : onlineResults.length === 0 ? (
                       <div className="flex h-64 items-center justify-center text-xs text-slate-400">
@@ -598,5 +580,9 @@ export const ImportModpackDialog: React.FC<ImportModpackDialogProps> = ({
         </form>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={isOpen && isImporting} title={t.importPack.importingTitle} description={customName.trim() || selectedProject?.title || inspection?.name}>
+      <TransferProgress stages={stages} progress={progress} cancelling={cancelling} onCancel={handleCancelImport} />
+    </ProgressDialog>
+    </>
   );
 };

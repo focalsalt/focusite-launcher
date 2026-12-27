@@ -410,6 +410,9 @@ export const zhTW = {
     stepAssets: "遊戲資源",
     stepJava: "Java",
     stepLoader: "遊戲載入器",
+    show: (name: string) => `${name} 安裝中，顯示進度`,
+    finished: (name: string) => `${name} 安裝完成`,
+    cancelled: "已取消安裝",
   },
   skin: {
     defaultCharacter: "預設角色",
@@ -706,6 +709,7 @@ export const zhTW = {
     cancelling: "取消中…",
     cancelConfirm: "再按一次確定取消",
     retrying: (n: number) => `重試 (${n}/3)`,
+    remaining: (time: string) => `剩 ${time}`,
     stages: {
       download: "下載模組包",
       read: "讀取內容",
@@ -1028,6 +1032,9 @@ export const zhTW = {
     currentNumber: (version: string) => `目前版本：${version}`,
     apply: "套用",
     changed: "已變更版本。",
+    working: "處理中...",
+    downloadingFiles: (current: number, total: number) => `下載模組 (${current}/${total})`,
+    installingDependencies: (current: number, total: number) => `安裝相依模組 (${current}/${total})`,
     dependenciesMissing: "需要先安裝下列必要相依模組：",
     dependenciesDisabled: "下列必要相依模組已安裝但停用中，請自行啟用：",
     dependencyWarnings: "相依解析警告：",

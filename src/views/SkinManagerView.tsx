@@ -10,6 +10,7 @@ import {
   Footprints,
   Activity,
   Feather,
+  Loader2,
   Plus,
   Save,
   RefreshCw,
@@ -233,6 +234,7 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
 
   // Shared by the file picker and drag-and-drop.
   const processSkinFile = async (file: File) => {
+    if (isUploading) return;
     if (!file.name.toLowerCase().endsWith(".png")) {
       setUploadError(t.skin.uploadNotPng);
       return;
@@ -555,7 +557,9 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,calc((100%-1.75rem)/3)),1fr))] gap-3.5">
                         {/* 上傳卡片 */}
                         <div
-                          {...clickable(() => fileInputRef.current?.click())}
+                          {...clickable(() => !isUploading && fileInputRef.current?.click())}
+                          aria-disabled={isUploading}
+                          aria-busy={isUploading}
                           onDragOver={(e) => {
                             e.preventDefault();
                             setIsDragOver(true);
@@ -564,11 +568,12 @@ export const SkinManagerView: React.FC<SkinManagerViewProps> = ({
                           onDrop={handleDropSkin}
                           className={cn(
                             "flex flex-col items-center justify-center p-4 rounded-xl border border-dashed transition-all cursor-pointer text-center space-y-1.5 group min-h-[120px]",
+                            isUploading && "cursor-default opacity-60",
                             isDragOver ? "border-brand-light bg-brand/15" : "border-white/15 bg-white/[0.02] hover:bg-white/[0.05] hover:border-brand-light/50",
                           )}
                         >
                           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 text-slate-400 group-hover:text-brand-light group-hover:bg-brand/20 transition-colors">
-                            <Plus className="h-4 w-4" />
+                            {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                           </div>
                           <span className="text-xs font-bold text-slate-200">
                             {isUploading ? t.skin.uploading : t.skin.uploadNew}

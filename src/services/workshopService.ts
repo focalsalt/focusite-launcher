@@ -124,6 +124,9 @@ export interface InstalledVersion {
   sha1: string;
 }
 
+/** Event of the file counts; a call reports under the `jobId` it was given. */
+export const WORKSHOP_PROGRESS_EVENT = "workshop-progress";
+
 export const workshopService = {
   /** `world` is the world folder a data pack goes into. */
   async openWorkshopWindow(instanceId: string, projectType: "mod" | "resourcepack" | "shader" | "datapack", world?: string): Promise<void> {
@@ -190,12 +193,14 @@ export const workshopService = {
     projectType: string,
     itemsToDownload: InstallPlanItem[],
     world?: string,
+    jobId?: string,
   ): Promise<number> {
     return await transport.call<number>("workshop_execute_install_plan", {
       instanceId,
       projectType,
       itemsToDownload,
       world: world ?? null,
+      jobId,
     });
   },
 
@@ -216,7 +221,8 @@ export const workshopService = {
     targetVersion: string,
     targetLoader: string,
     targetLoaderVersion: string | null,
-    plan: MigrationPlan
+    plan: MigrationPlan,
+    jobId?: string,
   ): Promise<unknown> {
     return await transport.call("instance_execute_stack_migration", {
       instanceId,
@@ -225,6 +231,7 @@ export const workshopService = {
       targetLoaderVersion,
       // Rust names this argument `_untrusted_plan`, which Tauri exposes as `untrustedPlan`.
       untrustedPlan: plan,
+      jobId,
     });
   },
 
@@ -239,13 +246,13 @@ export const workshopService = {
   },
 
   /** `sha1` is the one `lookupModByFile` returned, so a file changed since then is left alone. */
-  async replaceModVersion(instanceId: string, folder: "mods" | "coremods", filename: string, versionId: string, sha1: string): Promise<void> {
-    await transport.call("mod_replace_version", { instanceId, folder, filename, versionId, sha1 });
+  async replaceModVersion(instanceId: string, folder: "mods" | "coremods", filename: string, versionId: string, sha1: string, jobId?: string): Promise<void> {
+    await transport.call("mod_replace_version", { instanceId, folder, filename, versionId, sha1, jobId });
   },
 
   /** Replaces the named mods with the confirmed versions; `failed` names the files left as they were. */
-  async applyModUpdates(instanceId: string, updates: ModUpdateItem[]): Promise<{ replaced: number; failed: string[] }> {
+  async applyModUpdates(instanceId: string, updates: ModUpdateItem[], jobId?: string): Promise<{ replaced: number; failed: string[] }> {
     const items = updates.map((u) => ({ filename: u.original_filename, versionId: u.version_id, sha1: u.current_sha1 }));
-    return await transport.call("instance_apply_mod_updates", { instanceId, items });
+    return await transport.call("instance_apply_mod_updates", { instanceId, items, jobId });
   },
 };

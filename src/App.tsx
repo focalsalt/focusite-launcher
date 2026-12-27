@@ -32,6 +32,7 @@ import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { useInstances } from "@/hooks/useInstances";
 import { useNavigation } from "@/hooks/useNavigation";
 import { useRunningInstances } from "@/hooks/useRunningInstances";
+import { useInstallProgress } from "@/hooks/useInstallProgress";
 import { startCampEnvironment } from "@/components/party/useCampEnvironment";
 import { setCampGameRunning, watchCampWindow } from "@/components/party/campThrottle";
 import { useI18n } from "@/i18n";
@@ -103,6 +104,8 @@ function MainApp() {
     activeAccount,
     selectedInstanceId || activeInstance?.id
   );
+  const instanceName = (id: string) => instances.find((i) => i.id === id)?.name ?? id;
+  const installProgress = useInstallProgress(launchingInstanceIds, (id) => toast(t.install.finished(instanceName(id)), "success"));
   const { showOnboarding, closeOnboarding, skipOnboarding, askLocation, answerLocation } = useFirstRun();
 
   // The camp's location and weather stay current whichever page is open.
@@ -304,6 +307,8 @@ function MainApp() {
           getInstanceMenu={instanceMenu}
           unconfiguredFolders={unconfiguredFolders}
           onInstancesChanged={refreshInstances}
+          installs={installProgress.installs}
+          onShowInstall={installProgress.open}
         />
         {instanceActionMounted && (
           <Suspense fallback={null}>
@@ -509,7 +514,11 @@ function MainApp() {
 
       {/* Launch Install Progress Modal */}
       <Suspense fallback={null}>
-        <LaunchInstallModal activeInstanceId={selectedInstanceId || activeInstance?.id || null} />
+        <LaunchInstallModal
+          install={installProgress.openId ? installProgress.installs[installProgress.openId] : undefined}
+          onClose={installProgress.close}
+          instanceName={instanceName}
+        />
       </Suspense>
 
       {/* Asked where it matters: when the camp is first shown, not at startup. */}

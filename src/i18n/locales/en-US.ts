@@ -412,6 +412,9 @@ export const enUS: I18nDictionary = {
     stepAssets: "Game assets",
     stepJava: "Java",
     stepLoader: "Loader",
+    show: (name: string) => `${name} is installing, show progress`,
+    finished: (name: string) => `${name} finished installing`,
+    cancelled: "Installation cancelled",
   },
   skin: {
     defaultCharacter: "Default character",
@@ -708,6 +711,7 @@ export const enUS: I18nDictionary = {
     cancelling: "Cancelling…",
     cancelConfirm: "Press again to cancel",
     retrying: (n: number) => `Retry (${n}/3)`,
+    remaining: (time: string) => `${time} left`,
     stages: {
       download: "Download modpack",
       read: "Read contents",
@@ -1030,6 +1034,9 @@ export const enUS: I18nDictionary = {
     currentNumber: (version: string) => `Current version: ${version}`,
     apply: "Apply",
     changed: "Version changed.",
+    working: "Working...",
+    downloadingFiles: (current: number, total: number) => `Downloading mods (${current}/${total})`,
+    installingDependencies: (current: number, total: number) => `Installing dependencies (${current}/${total})`,
     dependenciesMissing: "These required mods need to be installed:",
     dependenciesDisabled: "These required mods are installed but disabled. Enable them yourself:",
     dependencyWarnings: "Dependency warnings:",

@@ -248,6 +248,9 @@ export const instanceService = {
     }),
 
   /** Force kills a running instance process tree. */
+  /** Stops the running install of an instance; its launch then ends with `E_CANCELLED`. */
+  cancelInstall: (instanceId: string) => call<void>("cancel_install", { instanceId }),
+
   killInstance: (instanceId: string) => call<void>("kill_instance", { instanceId }),
 
   /** The running status of an instance if active. */

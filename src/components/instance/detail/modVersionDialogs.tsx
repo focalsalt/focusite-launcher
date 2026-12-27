@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { localizeBackendText, toUserMessage } from "@/lib/errorMessage";
@@ -9,7 +11,8 @@ import { pendingDependencies, pickDefaultVersion } from "@/lib/modVersion";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
-import { workshopService, type ModUpdateItem, type WorkshopVersionItem } from "@/services/workshopService";
+import { listenJobProgress, newJobId } from "@/services/modpackService";
+import { WORKSHOP_PROGRESS_EVENT, workshopService, type ModUpdateItem, type WorkshopVersionItem } from "@/services/workshopService";
 import type { MinecraftInstance } from "@/types/navigation";
 
 type Dependencies = ReturnType<typeof pendingDependencies>;
@@ -20,7 +23,23 @@ function useApplyWithDependencies(instanceId: string) {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Dependencies | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set while dependencies are installed one by one, the only part that can be counted.
+  const [installing, setInstalling] = useState<{ done: number; total: number } | null>(null);
   const replace = useRef(async () => {});
+  // Files downloaded for the replacement itself, as the backend counts them.
+  const [files, setFiles] = useState<{ current: number; total: number } | null>(null);
+
+  /** Runs a backend call with its file count shown. */
+  const counted = async <T,>(call: (jobId: string) => Promise<T>): Promise<T> => {
+    const jobId = newJobId();
+    const unlisten = await listenJobProgress(WORKSHOP_PROGRESS_EVENT, jobId, setFiles);
+    try {
+      return await call(jobId);
+    } finally {
+      unlisten();
+      setFiles(null);
+    }
+  };
 
   const run = async (step: () => Promise<void>) => {
     setBusy(true);
@@ -32,6 +51,7 @@ function useApplyWithDependencies(instanceId: string) {
       setError(toUserMessage(err));
     } finally {
       setBusy(false);
+      setInstalling(null);
     }
   };
 
@@ -49,6 +69,7 @@ function useApplyWithDependencies(instanceId: string) {
         // One at a time, so a failure can say which ones did get installed.
         const installed: string[] = [];
         for (const item of pending.missing) {
+          setInstalling({ done: installed.length, total: pending.missing.length });
           try {
             await workshopService.executeInstallPlan(instanceId, "mod", [item]);
           } catch (err) {
@@ -58,6 +79,7 @@ function useApplyWithDependencies(instanceId: string) {
           }
           installed.push(item.name);
         }
+        setInstalling(null);
       }
       await replace.current();
     });
@@ -67,7 +89,7 @@ function useApplyWithDependencies(instanceId: string) {
     setError(null);
   };
 
-  return { busy, pending, error, start, proceed, reset };
+  return { busy, installing, files, counted, pending, error, start, proceed, reset };
 }
 
 function ErrorText({ message }: { message: string | null }) {
@@ -76,6 +98,23 @@ function ErrorText({ message }: { message: string | null }) {
     <p role="alert" className="break-all text-xs text-danger-300">
       {message}
     </p>
+  );
+}
+
+/** What is running, with a count when there is one. */
+function BusyDialog({ flow, title }: { flow: ReturnType<typeof useApplyWithDependencies>; title: string }) {
+  const { t } = useI18n();
+  const { installing, files } = flow;
+  return (
+    <ProgressDialog open={flow.busy} title={title}>
+      {installing ? (
+        <Progress label={t.modVersion.installingDependencies(installing.done + 1, installing.total)} value={installing.done} max={installing.total} />
+      ) : files?.total ? (
+        <Progress label={t.modVersion.downloadingFiles(files.current, files.total)} value={files.current} max={files.total} />
+      ) : (
+        <Progress label={t.modVersion.working} />
+      )}
+    </ProgressDialog>
   );
 }
 
@@ -291,7 +330,7 @@ export function ChangeModVersionDialog({
 
   const apply = (file: ModTarget, version: WorkshopVersionItem, sha1: string) =>
     void flow.start([[version.project_id, version.id]], async () => {
-      await workshopService.replaceModVersion(instance.id, file.folder, file.filename, version.id, sha1);
+      await flow.counted((jobId) => workshopService.replaceModVersion(instance.id, file.folder, file.filename, version.id, sha1, jobId));
       toast(t.modVersion.changed, "success");
       done();
     });
@@ -319,6 +358,7 @@ export function ChangeModVersionDialog({
             {flow.pending && (
               <DependencyPrompt deps={flow.pending} busy={busy} lockedHint={lockedHint} onProceed={flow.proceed} onBack={flow.reset} />
             )}
+            <BusyDialog flow={flow} title={t.modVersion.change} />
             <ErrorText message={flow.error} />
           </>
         )}
@@ -355,7 +395,7 @@ export function ModUpdatesDialog({
     void flow.start(
       updates.map((u) => [u.project_id, u.version_id]),
       async () => {
-        const { replaced, failed } = await workshopService.applyModUpdates(instanceId, updates);
+        const { replaced, failed } = await flow.counted((jobId) => workshopService.applyModUpdates(instanceId, updates, jobId));
         if (replaced > 0) toast(t.selection.updatesApplied(replaced), "success");
         if (failed.length > 0) toast(toUserMessage(`E_MOD_UPDATE_FAILED: ${failed.join(", ")}`), "error");
         flow.reset();
@@ -421,6 +461,7 @@ export function ModUpdatesDialog({
             )}
           </>
         )}
+        <BusyDialog flow={flow} title={t.selection.checkUpdates} />
         <ErrorText message={flow.error} />
       </DialogContent>
     </Dialog>

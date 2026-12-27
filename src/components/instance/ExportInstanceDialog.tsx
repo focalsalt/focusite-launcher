@@ -15,9 +15,11 @@ import {
   type JobProgress,
 } from "@/services/modpackService";
 import { TransferProgress, type TransferStage } from "./TransferProgress";
+import { Progress } from "@/components/ui/progress";
 import { formatBytes } from "@/lib/formatBytes";
 import { isCancelled, toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 
 /** Import reads a whole archive into memory and asks for confirmation above this size (mirrors MAX_PACK_BYTES). */
@@ -218,25 +220,13 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
     await modpackService.cancelJob(exportIdRef.current);
   };
 
-  if (exporting) {
-    const stages: TransferStage[] = [
-      { key: "scan", label: t.transfer.stages.scan },
-      { key: "pack", label: t.transfer.stages.pack },
-    ];
-    return (
-      <Dialog open={isOpen} onOpenChange={() => {}} preventBackdropClose>
-        <DialogContent className="max-w-lg border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl">
-          <DialogHeader>
-            <DialogTitle className="text-base font-bold text-white">{t.exportInst.exporting}</DialogTitle>
-            <DialogDescription className="truncate text-xs text-slate-400">{instanceName}</DialogDescription>
-          </DialogHeader>
-          <TransferProgress stages={stages} progress={progress} cancelling={cancelling} onCancel={cancel} />
-        </DialogContent>
-      </Dialog>
-    );
-  }
+  const stages: TransferStage[] = [
+    { key: "scan", label: t.transfer.stages.scan },
+    { key: "pack", label: t.transfer.stages.pack },
+  ];
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onClose={onClose} className="max-w-xl border-white/10 bg-slate-950/95 text-slate-100 backdrop-blur-xl">
         <DialogHeader>
@@ -262,7 +252,7 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
           <div className="h-64 overflow-hidden rounded-xl border border-white/10 bg-black/30">
             {loading ? (
               <div className="flex h-full items-center justify-center">
-                <Loader2 className="h-4 w-4 animate-spin text-brand-light" />
+                <Progress showBar={false} expandable={false} label={t.common.loading} />
               </div>
             ) : (
               <ScrollArea className="h-full w-full" viewportClassName="p-2">
@@ -300,5 +290,9 @@ export const ExportInstanceDialog: React.FC<ExportInstanceDialogProps> = ({ isOp
         </div>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={isOpen && exporting} title={t.exportInst.exporting} description={instanceName}>
+      <TransferProgress stages={stages} progress={progress} cancelling={cancelling} onCancel={cancel} />
+    </ProgressDialog>
+    </>
   );
 };

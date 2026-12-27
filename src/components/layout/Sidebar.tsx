@@ -35,6 +35,8 @@ import {
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { UnconfiguredFolders } from "./UnconfiguredFolders";
+import { InstallRing } from "./InstallRing";
+import { type Install, progressPercent } from "@/lib/progress";
 import type { UnconfiguredFolder } from "@/services/instanceService";
 
 interface SidebarProps {
@@ -57,6 +59,8 @@ interface SidebarProps {
   /** Called after a folder without config became an instance, so the list is read again. */
   unconfiguredFolders: UnconfiguredFolder[];
   onInstancesChanged: () => void;
+  installs: Record<string, Install>;
+  onShowInstall: (instanceId: string) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -77,6 +81,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   getInstanceMenu,
   unconfiguredFolders,
   onInstancesChanged,
+  installs,
+  onShowInstall,
 }) => {
   const { t } = useI18n();
   const asideRef = useRef<HTMLElement>(null);
@@ -271,6 +277,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               selectedInstanceId === inst.id;
 
             const runningInfo = runningInstances[inst.id];
+            const install = installs[inst.id]?.progress;
 
             return (
               <ContextMenu key={inst.id} items={getInstanceMenu?.(inst) ?? []}>
@@ -285,6 +292,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={cn(
                     "flex h-[52px] w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-white/5 active:bg-white/10",
                     isSelected ? "bg-white/10 text-slate-100 font-semibold" : "text-slate-400 hover:text-slate-200",
+                    install && "pr-11",
                   )}
                 >
                   <div className="relative shrink-0">
@@ -338,6 +346,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </span>
                   </div>
                 </button>
+                {install && (
+                  <InstallRing
+                    percent={install.step === "done" ? 100 : progressPercent(install.current, install.total)}
+                    label={t.install.show(inst.name)}
+                    onClick={() => onShowInstall(inst.id)}
+                  />
+                )}
               </div>
               </ContextMenu>
             );

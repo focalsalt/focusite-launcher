@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { instanceService, InstanceStatusEvent } from "@/services/instanceService";
 import { useI18n } from "@/i18n";
 import { listenSafe } from "@/lib/listenSafe";
-import { toUserMessage } from "@/lib/errorMessage";
+import { isCancelled, toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
 import { RunningInstanceInfo, UserAccount } from "@/types/navigation";
 
@@ -90,7 +90,8 @@ export function useRunningInstances(activeAccount: UserAccount, defaultInstanceI
       setRunningInstances((prev) => ({ ...prev, [targetId]: runningInfo(targetId, pid, activeAccount) }));
     } catch (err) {
       console.error("Launch instance error:", err);
-      toast(t.errors.launchFailed(toUserMessage(err)), "error");
+      if (isCancelled(err)) toast(t.install.cancelled, "info");
+      else toast(t.errors.launchFailed(toUserMessage(err)), "error");
       setLaunchingInstanceIds((prev) => without(prev, targetId));
     }
   };

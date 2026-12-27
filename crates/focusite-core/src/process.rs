@@ -62,6 +62,25 @@ impl ProcessLauncher {
     }
 }
 
+/// Blocking tree kill, for `Drop`: a cancelled future cannot await anything.
+pub fn kill_process_tree_blocking(pid: u32) {
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut cmd = std::process::Command::new("kill");
+        cmd.args(["-9", &pid.to_string()]);
+        cmd
+    };
+    let _ = cmd.output();
+}
+
 /// Terminates a process tree cleanly given its process ID.
 pub async fn terminate_process_tree(pid: u32) -> Result<(), std::io::Error> {
     #[cfg(windows)]

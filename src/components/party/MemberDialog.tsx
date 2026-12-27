@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { Progress } from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/ui/progress-dialog";
 import { useI18n } from "@/i18n";
 import { toUserMessage } from "@/lib/errorMessage";
 import { toast } from "@/lib/toast";
@@ -102,6 +104,7 @@ export const MemberDialog: React.FC<MemberDialogProps> = ({ memberId, onClose })
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(o) => !o && !running && onClose()}>
       <DialogContent className="max-w-sm border-white/10 bg-slate-900/98 text-slate-100" onClose={running ? undefined : onClose}>
         <DialogHeader>
@@ -163,7 +166,6 @@ export const MemberDialog: React.FC<MemberDialogProps> = ({ memberId, onClose })
               </div>
             )}
             {planError && <p className="text-xs text-danger-300">{t.party.planFailed(planError)}</p>}
-            {running && <p className="text-xs text-success-300">{stepText[step]}</p>}
           </div>
         )}
         <DialogFooter className="gap-2">
@@ -213,5 +215,9 @@ export const MemberDialog: React.FC<MemberDialogProps> = ({ memberId, onClose })
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ProgressDialog open={running} title={t.party.joinWorldTitle} description={share?.spec.instanceName}>
+      <Progress showBar={false} expandable={false} label={step ? stepText[step] : ""} />
+    </ProgressDialog>
+    </>
   );
 };
