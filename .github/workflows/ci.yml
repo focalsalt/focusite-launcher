@@ -1,9 +1,9 @@
 name: CI
 
-# dev push / PR: verify the app compiles and tests pass on every platform. Never publishes.
+# develop push / PR: verify the app compiles and tests pass on every platform. Never publishes.
 on:
   push:
-    branches: [main, dev]
+    branches: [main, develop]
   pull_request:
   schedule:
     - cron: "0 3 * * 1" # new advisories appear without a push
